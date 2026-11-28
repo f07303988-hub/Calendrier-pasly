@@ -140,6 +140,22 @@ input,textarea,select{font:inherit;font-size:16px}
 #modal .acts .btn{flex:1}
 #modal .fields{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
 
+/* Annuler / alertes sauvegarde */
+#undo{position:fixed;left:12px;right:72px;bottom:calc(var(--safe-b) + 20px);z-index:1400;background:#1b2430;color:#fff;border-radius:12px;padding:10px 12px;font-size:14px;display:flex;align-items:center;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,.35);transform:translateY(160%);transition:transform .2s}
+#undo.show{transform:none}
+#undo span{flex:1;min-width:0}
+#undo button{color:#ffd54f;font-weight:800;padding:6px 8px;white-space:nowrap}
+#undo i{position:absolute;left:0;bottom:0;height:3px;background:#ffd54f;border-radius:0 0 0 12px}
+.warn{display:none;margin-top:7px;background:#fff3cd;color:#5c4400;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.35;align-items:center;gap:8px}
+.warn.show{display:flex}
+.warn span{flex:1}
+.warn button{background:#5c4400;color:#fff;border-radius:8px;padding:7px 10px;font-weight:700;font-size:13px;white-space:nowrap}
+.warn .x{background:none;color:#5c4400;padding:4px;font-size:16px}
+.snap{display:flex;align-items:center;gap:10px;padding:12px 2px;border-bottom:1px solid var(--line)}
+.snap .t{flex:1}
+.snap small{color:var(--mut);display:block;font-size:12px}
+.snap .btn{padding:9px 12px;font-size:13px}
+
 /* Impression */
 #print{display:none}
 @media print{
@@ -181,7 +197,10 @@ input,textarea,select{font:inherit;font-size:16px}
     <button class="chip" data-f="refus"><i class="dot" style="background:var(--ko)"></i>Refus <b id="cRefus">0</b></button>
   </div>
   <div id="prog"><i></i></div>
+  <div class="warn" id="wBackup"><span id="wBackupT"></span><button id="wBackupB">💾 Sauvegarder</button></div>
+  <div class="warn" id="wHome"><span>⚠️ Ouvre l'appli depuis son icône sur l'écran d'accueil (Partager › « Sur l'écran d'accueil ») : dans Safari, iOS peut effacer les données au bout de 7 jours sans visite.</span><button class="x" id="wHomeX">✕</button></div>
 </div>
+<div id="undo"><span id="undoT"></span><button id="undoB">↶ Annuler</button><i id="undoP"></i></div>
 
 <div id="map"></div>
 
@@ -257,11 +276,20 @@ input,textarea,select{font:inherit;font-size:16px}
   <button class="mi" id="mPrint"><span>🖨</span>Imprimer le récapitulatif</button>
   <button class="mi" id="mCsv"><span>📊</span>Exporter les ventes (CSV / Excel)</button>
   <button class="mi" id="mSave"><span>💾</span>Sauvegarder (fichier de secours)</button>
-  <button class="mi" id="mRestore"><span>📂</span>Restaurer une sauvegarde</button>
+  <button class="mi" id="mRestore"><span>📂</span>Restaurer un fichier de sauvegarde</button>
+  <button class="mi" id="mAuto"><span>🕘</span>Sauvegardes automatiques du téléphone</button>
   <button class="mi" id="mReload"><span>🔄</span>Recharger les adresses de Pasly</button>
   <button class="mi" id="mImport"><span>📥</span>Importer un fichier d'adresses (CSV BAL)</button>
   <button class="mi danger" id="mNew"><span>🗑</span>Nouvelle campagne (tout effacer)</button>
   <p class="sub" style="margin-top:12px">Les données restent sur ce téléphone. Pense à faire une sauvegarde de temps en temps.</p>
+</div>
+
+<!-- Sauvegardes automatiques -->
+<div class="sheet" id="sAuto">
+  <div class="grip"></div>
+  <h2>Sauvegardes automatiques</h2>
+  <div class="sub">Une copie est faite chaque jour de tournée et avant chaque opération risquée. Elles restent sur ce téléphone : pour te protéger d'une perte du téléphone, utilise aussi « Sauvegarder ».</div>
+  <div id="aBody" style="margin-top:8px"></div>
 </div>
 
 <!-- Secteur -->
@@ -293,7 +321,7 @@ input,textarea,select{font:inherit;font-size:16px}
 "use strict";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
-const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1"};
+const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
 const COL = {todo:"#8a94a3", vendu:"#2e7d32", repasser:"#e68a00", refus:"#c62828"};
 const LIB = {todo:"À faire", vendu:"Vendu", repasser:"À repasser", refus:"Refus"};
 const MODES = {especes:"Espèces", cheque:"Chèque", cb:"Autre"};
@@ -310,7 +338,7 @@ function fmtDate(t){ const d = new Date(t); return d.toLocaleDateString("fr-FR",
 
 let addrs = load(K.addr, []);
 let visits = load(K.visits, {});
-let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true}, load(K.cfg, {}));
+let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true, changes:0, lastBackup:0}, load(K.cfg, {}));
 function sectActive(){ return cfg.useSect && cfg.secteur && cfg.secteur.length > 0; }
 function inSect(a){ return !sectActive() || cfg.secteur.includes(a.rue); }
 
@@ -489,35 +517,40 @@ function openHouse(id){
   renderAmts();
   showSheet("#sHouse");
 }
-function record(status, extra){
+function record(status, extra, msg){
   if(!selId) return;
+  const u = snap();
   const old = visits[selId] || {};
   const hist = (old.hist || []).concat([{t: Date.now(), s: status, m: extra && extra.montant || 0}]);
   visits[selId] = Object.assign({status, note: $("#note").value.trim(), t: Date.now(), hist}, extra || {});
   save(K.visits, visits);
   const id = selId; closeSheets(); refreshMarker(id); updateStats();
   if(navigator.vibrate) navigator.vibrate(30);
+  afterChange(u, msg);
 }
 function setVendu(m){
   if(!(m > 0)){ toast("Montant invalide"); return; }
-  record("vendu", {montant: Math.round(m*100)/100, nb, mode: curMode});
-  toast("✅ Vendu " + eur(m) + " (" + MODES[curMode].toLowerCase() + ")");
+  const a = addrs.find(x => x.id === selId);
+  record("vendu", {montant: Math.round(m*100)/100, nb, mode: curMode}, "✅ " + (a ? a.num + " " + a.rue + " : " : "") + eur(m) + " " + MODES[curMode].toLowerCase());
 }
 $("#amtOk").onclick = () => setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
-$("#bRep").onclick = () => { record("repasser"); toast("🔁 À repasser"); };
-$("#bKo").onclick = () => { record("refus"); toast("✖ Refus enregistré"); };
-$("#bReset").onclick = () => { if(!selId) return; delete visits[selId]; save(K.visits, visits); const id = selId; closeSheets(); refreshMarker(id); updateStats(); toast("Remis à faire"); };
+function curLabel(){ const a = addrs.find(x => x.id === selId); return a ? a.num + " " + a.rue : ""; }
+$("#bRep").onclick = () => record("repasser", null, "🔁 " + curLabel() + " à repasser");
+$("#bKo").onclick = () => record("refus", null, "✖ Refus " + curLabel());
+$("#bReset").onclick = () => { if(!selId) return; const u = snap(), l = curLabel(); delete visits[selId]; save(K.visits, visits); const id = selId; closeSheets(); refreshMarker(id); updateStats(); afterChange(u, l + " remis à faire"); };
 $("#bHide").onclick = async () => {
   const a = addrs.find(x => x.id === selId); if(!a) return;
   if(a.manual && !a.hidden){
     const r = await modal({title:"Supprimer cette maison ?", text:a.num + " " + a.rue, ok:"Supprimer", danger:true});
     if(!r) return;
+    const u = snap();
     addrs = addrs.filter(x => x.id !== a.id); delete visits[a.id];
-    save(K.addr, addrs); save(K.visits, visits); selId = null; closeSheets(); drawAll(); updateStats(); return;
+    save(K.addr, addrs); save(K.visits, visits); selId = null; closeSheets(); drawAll(); updateStats(); afterChange(u, "🗑 " + a.num + " " + a.rue + " supprimé"); return;
   }
+  const u = snap();
   a.hidden = !a.hidden; save(K.addr, addrs);
   const id = selId; closeSheets(); refreshMarker(id); drawAll(); updateStats();
-  toast(a.hidden ? "Adresse masquée" : "Adresse ré-affichée");
+  afterChange(u, (a.hidden ? "Masquée : " : "Ré-affichée : ") + a.num + " " + a.rue);
 };
 
 /* ---------- Listes ---------- */
@@ -612,12 +645,13 @@ async function addAt(ll){
     const c = await modal({title:"Ce numéro existe déjà", text: num + " " + rue + " est déjà sur la carte. L'ajouter quand même ?", ok:"Ajouter quand même"});
     if(!c){ map.setView([dup.lat, dup.lon], 19); openHouse(dup.id); return; }
   }
+  const u = snap();
   const a = {id:"man_" + Date.now(), num, rue, lat:ll.lat, lon:ll.lng, manual:true};
   addrs.push(a); save(K.addr, addrs);
   // une nouvelle rue est ajoutée au secteur pour rester visible
   if(sectActive() && !cfg.secteur.includes(rue)){ cfg.secteur.push(rue); save(K.cfg, cfg); }
   if(cfg.filtre !== "tous" && cfg.filtre !== "todo"){ cfg.filtre = "tous"; save(K.cfg, cfg); }
-  drawAll(); updateStats(); toast("➕ " + num + " " + rue + " ajouté"); openHouse(a.id);
+  drawAll(); updateStats(); afterChange(u, "➕ " + num + " " + rue + " ajouté"); openHouse(a.id);
 }
 
 /* ---------- Menu : actions ---------- */
@@ -634,11 +668,12 @@ async function shareOrDownload(name, content, type){
   const blob = new Blob([content], {type});
   try{
     const file = new File([blob], name, {type});
-    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:name}); return; }
-  }catch(e){ if(e && e.name === "AbortError") return; }
+    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:name}); return true; }
+  }catch(e){ if(e && e.name === "AbortError") return false; }
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return true;
 }
 const stamp = () => new Date().toISOString().slice(0,10);
 /* ---------- Impression du récapitulatif ---------- */
@@ -701,7 +736,12 @@ $("#mCsv").onclick = () => {
   shareOrDownload("calendriers-pasly-" + stamp() + ".csv", "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "text/csv");
   closeSheets();
 };
-$("#mSave").onclick = () => { shareOrDownload("sauvegarde-calendriers-" + stamp() + ".json", JSON.stringify({app:"calendriers-pasly", v:1, date:Date.now(), addrs, visits, cfg}), "application/json"); closeSheets(); };
+async function backupFile(){
+  const ok = await shareOrDownload("sauvegarde-calendriers-" + stamp() + ".json", JSON.stringify({app:"calendriers-pasly", v:1, date:Date.now(), addrs, visits, cfg}), "application/json");
+  if(ok){ cfg.changes = 0; cfg.lastBackup = Date.now(); save(K.cfg, cfg); checkBackup(); toast("💾 Sauvegarde enregistrée"); }
+}
+$("#mSave").onclick = () => { closeSheets(); backupFile(); };
+$("#wBackupB").onclick = backupFile;
 $("#mRestore").onclick = () => $("#fRestore").click();
 $("#fRestore").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if(!f) return;
@@ -710,6 +750,7 @@ $("#fRestore").onchange = async e => {
     if(d.app !== "calendriers-pasly" || !Array.isArray(d.addrs)) throw 0;
     const r = await modal({title:"Restaurer la sauvegarde ?", text:"Les données actuelles seront remplacées (" + d.addrs.length + " adresses, " + Object.keys(d.visits||{}).length + " passages).", ok:"Restaurer", danger:true});
     if(!r) return;
+    autoSnap("Avant restauration d'un fichier", true);
     addrs = d.addrs; visits = d.visits || {}; cfg = Object.assign(cfg, d.cfg || {});
     save(K.addr, addrs); save(K.visits, visits); save(K.cfg, cfg);
     closeSheets(); drawAll(); updateStats(); toast("Sauvegarde restaurée");
@@ -718,7 +759,8 @@ $("#fRestore").onchange = async e => {
 $("#mNew").onclick = async () => {
   const r = await modal({title:"Nouvelle campagne ?", text:"Toutes les ventes, refus et « à repasser » seront effacés. Les adresses sont conservées. Fais une sauvegarde avant si besoin.", ok:"Tout effacer", danger:true});
   if(!r) return;
-  visits = {}; save(K.visits, visits); closeSheets(); drawAll(); updateStats(); toast("Nouvelle campagne prête");
+  autoSnap("Avant nouvelle campagne", true);
+  visits = {}; cfg.changes = 0; save(K.cfg, cfg); save(K.visits, visits); closeSheets(); drawAll(); updateStats(); toast("Nouvelle campagne prête");
 };
 $("#mReload").onclick = async () => {
   const r = await modal({title:"Recharger les adresses ?", text:"Les adresses officielles seront re-téléchargées. Tes ventes, maisons ajoutées et adresses masquées sont conservées.", ok:"Recharger"});
@@ -830,7 +872,80 @@ async function fetchAddresses(manual){
 }
 function fitAll(){ const pts = addrs.filter(a => !a.hidden && inSect(a)).map(a => [a.lat, a.lon]); if(pts.length) map.fitBounds(pts, {padding:[30,30]}); }
 
+/* ---------- Annuler ---------- */
+let undoSnap = null, undoTimer = null;
+function snap(){ return {a: JSON.stringify(addrs), v: JSON.stringify(visits), s: JSON.stringify(cfg.secteur || []), c: cfg.changes}; }
+function showUndo(msg){
+  $("#undoT").textContent = msg; $("#undo").classList.add("show");
+  const P = $("#undoP"); P.style.transition = "none"; P.style.width = "100%"; void P.offsetWidth; P.style.transition = "width 8s linear"; P.style.width = "0";
+  clearTimeout(undoTimer); undoTimer = setTimeout(hideUndo, 8000);
+}
+function hideUndo(){ $("#undo").classList.remove("show"); undoSnap = null; }
+$("#undoB").onclick = () => {
+  if(!undoSnap) return;
+  const u = undoSnap;
+  addrs = JSON.parse(u.a); visits = JSON.parse(u.v); cfg.secteur = JSON.parse(u.s); cfg.changes = u.c;
+  save(K.addr, addrs); save(K.visits, visits); save(K.cfg, cfg);
+  clearTimeout(undoTimer); hideUndo(); selId = null; closeSheets(); drawAll(); updateStats(); autoSnap(); checkBackup();
+  toast("↶ Action annulée");
+};
+function afterChange(u, msg){
+  undoSnap = u; cfg.changes = (cfg.changes || 0) + 1; save(K.cfg, cfg);
+  autoSnap(); showUndo(msg); checkBackup();
+}
+
+/* ---------- Sauvegardes automatiques ---------- */
+const BACKUP_EVERY = 20;
+function loadAuto(){ return load(K.auto, []); }
+function autoSnap(label, keep){
+  let list = loadAuto();
+  const today = new Date().toDateString();
+  const entry = {t: Date.now(), label: label || "Tournée du " + new Date().toLocaleDateString("fr-FR", {weekday:"long", day:"numeric", month:"long"}), keep: !!keep, addrs, visits, secteur: cfg.secteur || []};
+  const last = list[0];
+  if(!keep && last && !last.keep && new Date(last.t).toDateString() === today) list[0] = entry; // copie du jour mise à jour
+  else list.unshift(entry);
+  list = list.slice(0, 8);
+  // si le téléphone manque de place, on supprime les plus anciennes
+  while(list.length){ try{ localStorage.setItem(K.auto, JSON.stringify(list)); return; }catch(e){ if(list.length === 1) return; list.pop(); } }
+}
+function snapStats(e){ let n = 0, tot = 0; for(const k in e.visits){ if(e.visits[k].status === "vendu"){ n++; tot += +e.visits[k].montant || 0; } } return n + " vente" + (n>1?"s":"") + " · " + eur(tot) + " · " + Object.keys(e.visits).length + " passage" + (Object.keys(e.visits).length>1?"s":""); }
+function renderAuto(){
+  const list = loadAuto();
+  $("#aBody").innerHTML = list.length ? list.map((e, i) => `<div class="snap"><span class="t"><b>${esc(e.label)}</b><small>${fmtDate(e.t)} · ${snapStats(e)}</small></span><button class="btn ghost" data-i="${i}">Restaurer</button></div>`).join("") : `<div class="empty">Aucune sauvegarde automatique pour l'instant</div>`;
+  $$("#aBody [data-i]").forEach(b => b.onclick = async () => {
+    const e = loadAuto()[+b.dataset.i]; if(!e) return;
+    const r = await modal({title:"Restaurer cette sauvegarde ?", text: e.label + " (" + fmtDate(e.t) + ") — " + snapStats(e) + ". Tu pourras annuler juste après.", ok:"Restaurer"});
+    if(!r) return;
+    const u = snap();
+    autoSnap("Avant restauration automatique", true);
+    addrs = e.addrs; visits = e.visits; cfg.secteur = e.secteur || [];
+    save(K.addr, addrs); save(K.visits, visits); save(K.cfg, cfg);
+    closeSheets(); drawAll(); updateStats(); fitAll();
+    undoSnap = u; showUndo("Sauvegarde du " + fmtDate(e.t) + " restaurée");
+  });
+}
+$("#mAuto").onclick = () => { renderAuto(); showSheet("#sAuto"); };
+
+function checkBackup(){
+  const n = cfg.changes || 0, days = cfg.lastBackup ? (Date.now() - cfg.lastBackup) / 864e5 : Infinity;
+  const show = n >= BACKUP_EVERY || (n > 0 && days >= 1 && Object.keys(visits).length >= 5);
+  $("#wBackupT").textContent = n + " modification" + (n>1?"s":"") + " pas encore sauvegardée" + (n>1?"s":"") + " hors du téléphone" + (cfg.lastBackup ? " (dernière sauvegarde : " + fmtDate(cfg.lastBackup) + ")." : ".");
+  $("#wBackup").classList.toggle("show", show);
+}
+// écran d'accueil (iPhone) : prévient si l'appli est ouverte dans Safari
+(function(){
+  const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  let dismissed = false; try{ dismissed = sessionStorage.getItem("calpasly_home_x") === "1"; }catch(e){}
+  if(ios && !standalone && !dismissed) $("#wHome").classList.add("show");
+  $("#wHomeX").onclick = () => { $("#wHome").classList.remove("show"); try{ sessionStorage.setItem("calpasly_home_x", "1"); }catch(e){} };
+})();
+// demande au navigateur de ne pas effacer les données
+try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
+
 /* ---------- Démarrage ---------- */
+checkBackup();
+if(Object.keys(visits).length) autoSnap();
 updateStats(); drawAll();
 if(addrs.filter(a => !a.manual).length === 0) fetchAddresses(false); else fitAll();
 </script>
