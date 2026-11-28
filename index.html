@@ -26,6 +26,11 @@ input,textarea,select{font:inherit;font-size:16px}
 #top .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #top h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.2px}
 #total{font-size:22px;font-weight:800}
+#stock{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px}
+#stock .sb{flex:1;height:8px;background:rgba(255,255,255,.2);border-radius:4px;overflow:hidden}
+#stock .sb i{display:block;height:100%;width:0;background:#ffd54f;transition:width .3s}
+#stock b{font-size:15px}
+#stock.low b.r{color:#ffab91}
 #chips{display:flex;gap:6px;margin-top:6px;overflow-x:auto;scrollbar-width:none}
 #chips::-webkit-scrollbar{display:none}
 .chip{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.14);font-size:13px;white-space:nowrap}
@@ -188,6 +193,7 @@ input,textarea,select{font:inherit;font-size:16px}
     <h1>📅 Calendriers Pasly</h1>
     <div id="total">0 €</div>
   </div>
+  <div id="stock"><span>📅 <b id="stV">0</b> / <span id="stT">110</span> vendus</span><div class="sb"><i></i></div><span>Reste <b class="r" id="stR">110</b></span></div>
   <div id="chips">
     <button class="chip sect" id="chSect">🗺 <span id="chSectT">Secteur</span></button>
     <button class="chip" data-f="tous">Toutes <b id="cTous">0</b></button>
@@ -271,6 +277,7 @@ input,textarea,select{font:inherit;font-size:16px}
   <h2 style="margin-bottom:8px">Menu</h2>
   <button class="mi" id="mSect"><span>🗺</span>Choisir les rues de mon secteur</button>
   <button class="mi" id="mAdd"><span>➕</span>Ajouter un numéro (rue existante ou nouvelle)</button>
+  <button class="mi" id="mStock"><span>📅</span>Nombre de calendriers à vendre</button>
   <button class="mi" id="mPrix"><span>💶</span>Modifier les montants rapides</button>
   <button class="mi" id="mHidden"><span>👁</span><span id="mHiddenT" style="width:auto;font-size:15px">Afficher les adresses masquées</span></button>
   <button class="mi" id="mPrint"><span>🖨</span>Imprimer le récapitulatif</button>
@@ -338,7 +345,7 @@ function fmtDate(t){ const d = new Date(t); return d.toLocaleDateString("fr-FR",
 
 let addrs = load(K.addr, []);
 let visits = load(K.visits, {});
-let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true, changes:0, lastBackup:0}, load(K.cfg, {}));
+let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true, changes:0, lastBackup:0, stock:110}, load(K.cfg, {}));
 function sectActive(){ return cfg.useSect && cfg.secteur && cfg.secteur.length > 0; }
 function inSect(a){ return !sectActive() || cfg.secteur.includes(a.rue); }
 
@@ -418,7 +425,16 @@ function stats(){
   });
   return s;
 }
+// calendriers vendus sur toute la commune (stock physique, indépendant du secteur)
+function calSold(){ let n = 0; for(const k in visits){ const v = visits[k]; if(v.status === "vendu") n += +v.nb || 1; } return n; }
+function updateStock(){
+  const sold = calSold(), tot = +cfg.stock || 0, rest = tot - sold;
+  $("#stV").textContent = sold; $("#stT").textContent = tot; $("#stR").textContent = rest;
+  $("#stock .sb i").style.width = tot ? Math.min(100, 100 * sold / tot) + "%" : "0";
+  $("#stock").classList.toggle("low", tot > 0 && rest <= 5);
+}
 function updateStats(){
+  updateStock();
   const s = stats();
   $("#total").textContent = eur(s.total);
   $("#cTous").textContent = s.tous; $("#cTodo").textContent = s.todo; $("#cVendu").textContent = s.vendu;
@@ -530,8 +546,12 @@ function record(status, extra, msg){
 }
 function setVendu(m){
   if(!(m > 0)){ toast("Montant invalide"); return; }
+  const prev = visits[selId] && visits[selId].status === "vendu" ? (+visits[selId].nb || 1) : 0;
+  const rest = (+cfg.stock || 0) - calSold() + prev - nb;
   const a = addrs.find(x => x.id === selId);
-  record("vendu", {montant: Math.round(m*100)/100, nb, mode: curMode}, "✅ " + (a ? a.num + " " + a.rue + " : " : "") + eur(m) + " " + MODES[curMode].toLowerCase());
+  record("vendu", {montant: Math.round(m*100)/100, nb, mode: curMode}, "✅ " + (a ? a.num + " " + a.rue + " : " : "") + eur(m) + " " + MODES[curMode].toLowerCase() + (cfg.stock ? " · reste " + rest + " cal." : ""));
+  if(cfg.stock && rest <= 0) setTimeout(() => toast(rest === 0 ? "🎉 Tous les calendriers sont vendus !" : "⚠️ Stock dépassé de " + (-rest) + " calendrier" + (rest < -1 ? "s" : "")), 1200);
+  else if(cfg.stock && rest <= 5) setTimeout(() => toast("📅 Plus que " + rest + " calendrier" + (rest > 1 ? "s" : "")), 1200);
 }
 $("#amtOk").onclick = () => setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
 function curLabel(){ const a = addrs.find(x => x.id === selId); return a ? a.num + " " + a.rue : ""; }
@@ -567,7 +587,7 @@ function renderList(){
     const s = stats();
     B.innerHTML = `<div class="sum">
       <div><b>${eur(s.total)}</b><small>Total encaissé</small></div>
-      <div><b>${s.cal}</b><small>Calendriers vendus</small></div>
+      <div><b>${calSold()} / ${cfg.stock}</b><small>Calendriers vendus · reste ${cfg.stock - calSold()}</small></div>
       <div><b>${eur(s.modes.especes)}</b><small>Espèces</small></div>
       <div><b>${eur(s.modes.cheque)}</b><small>Chèques</small></div>
       <div><b>${s.vendu ? eur(s.total/s.vendu) : "—"}</b><small>Moyenne par vente</small></div>
@@ -655,6 +675,13 @@ async function addAt(ll){
 }
 
 /* ---------- Menu : actions ---------- */
+$("#mStock").onclick = async () => {
+  const r = await modal({title:"Calendriers à vendre", text:"Nombre total de calendriers reçus pour la campagne. Déjà vendus : " + calSold() + ".", fields:[{k:"n", value:String(cfg.stock), type:"number", mode:"numeric"}], ok:"Enregistrer"});
+  if(!r) return;
+  const n = parseInt(r.n, 10);
+  if(!(n >= 0)){ toast("Nombre invalide"); return; }
+  cfg.stock = n; save(K.cfg, cfg); updateStats(); toast("📅 Stock : " + n + " calendriers");
+};
 $("#mPrix").onclick = async () => {
   const r = await modal({title:"Montants rapides", text:"Montants proposés pour 1 calendrier, séparés par des espaces.", fields:[{k:"p", value:cfg.prix.join(" "), mode:"decimal"}], ok:"Enregistrer"});
   if(!r) return;
@@ -698,7 +725,7 @@ function printRecap(){
       <div><b>${eur(s.modes.especes)}</b><small>Espèces</small></div>
       <div><b>${eur(s.modes.cheque)}</b><small>Chèques</small></div>
       <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
-      <div><b>${s.cal}</b><small>Calendriers vendus</small></div>
+      <div><b>${calSold()} / ${cfg.stock}</b><small>Calendriers vendus (reste ${cfg.stock - calSold()})</small></div>
       <div><b>${s.vendu}</b><small>Ventes</small></div>
       <div><b>${s.vendu ? eur(s.total / s.vendu) : "—"}</b><small>Moyenne par vente</small></div>
       <div><b>${s.tous}</b><small>Adresses</small></div>
