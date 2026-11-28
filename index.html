@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Calendriers">
+<meta name="theme-color" content="#1f3b57">
+<title>Calendriers Pasly</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{
+  --bg:#f4f6f8;--card:#fff;--ink:#1b2430;--mut:#6b7684;--line:#e3e7ec;
+  --pri:#1f3b57;--todo:#8a94a3;--ok:#2e7d32;--rep:#e68a00;--ko:#c62828;
+  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+input,textarea,select{font:inherit;font-size:16px}
+
+/* En-tête stats */
+#top{position:fixed;top:0;left:0;right:0;z-index:1000;background:var(--pri);color:#fff;padding:calc(var(--safe-t) + 8px) 12px 8px}
+#top .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#top h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.2px}
+#total{font-size:22px;font-weight:800}
+#chips{display:flex;gap:6px;margin-top:6px;overflow-x:auto;scrollbar-width:none}
+#chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.14);font-size:13px;white-space:nowrap}
+.chip.on{background:#fff;color:var(--pri);font-weight:700}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+#prog{height:4px;background:rgba(255,255,255,.2);border-radius:4px;margin-top:7px;overflow:hidden}
+#prog i{display:block;height:100%;width:0;background:#7fd18b;transition:width .3s}
+
+#map{position:fixed;inset:0;z-index:1}
+.leaflet-control-attribution{font-size:9px}
+
+/* Maisons */
+.hm{background:none;border:0}
+.h{width:100%;height:100%;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.45))}
+.h svg{width:100%;height:100%;display:block}
+.h .n{position:absolute;left:50%;top:100%;transform:translateX(-50%);font-size:10px;font-weight:700;color:#1b2430;background:rgba(255,255,255,.85);padding:0 3px;border-radius:3px;white-space:nowrap;display:none}
+.showlbl .h .n{display:block}
+.h.sel{animation:pulse 1s infinite alternate}
+@keyframes pulse{to{transform:scale(1.25)}}
+
+/* Boutons flottants */
+.fab{position:fixed;right:12px;z-index:1000;width:48px;height:48px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;font-size:21px}
+.fab.on{background:var(--pri);color:#fff}
+#bAdd{bottom:calc(var(--safe-b) + 200px)}
+#bLoc{bottom:calc(var(--safe-b) + 140px)}
+#addBanner #addHere{margin:8px 14px 0 0;margin-left:0;font-weight:700}
+#bList{bottom:calc(var(--safe-b) + 80px)}
+#bMenu{bottom:calc(var(--safe-b) + 20px)}
+#addBanner{position:fixed;left:12px;right:72px;bottom:calc(var(--safe-b) + 20px);z-index:1000;background:var(--pri);color:#fff;border-radius:12px;padding:12px;font-size:14px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#addBanner button{color:#fff;text-decoration:underline;margin-left:6px}
+
+/* Feuilles */
+.back{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:1500;display:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:1600;background:var(--card);border-radius:18px 18px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.2);padding:8px 16px calc(var(--safe-b) + 16px);transform:translateY(105%);transition:transform .22s ease;max-height:88vh;overflow-y:auto}
+.sheet.open{transform:none}
+.grip{width:40px;height:5px;border-radius:3px;background:#d0d6dd;margin:0 auto 10px}
+.sheet h2{font-size:19px;margin:0 0 2px}
+.sub{color:var(--mut);font-size:13px}
+.state{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700;color:#fff}
+.lbl{font-size:12px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;margin:14px 0 6px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.amt{padding:14px 0;border-radius:12px;background:#e8f5e9;color:var(--ok);font-weight:800;font-size:18px;border:2px solid transparent}
+.amt:active{transform:scale(.96)}
+.amt.cur{border-color:var(--ok)}
+.seg{display:flex;background:#eef1f4;border-radius:10px;padding:3px}
+.seg button{flex:1;padding:9px 4px;border-radius:8px;font-size:14px;font-weight:600;color:var(--mut)}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.rowf{display:flex;gap:8px;align-items:center}
+.inp{flex:1;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fff;width:100%}
+.btn{padding:13px 14px;border-radius:12px;font-weight:700;font-size:15px;text-align:center}
+.btn.ok{background:var(--ok);color:#fff}
+.btn.rep{background:var(--rep);color:#fff}
+.btn.ko{background:var(--ko);color:#fff}
+.btn.pri{background:var(--pri);color:#fff}
+.btn.ghost{background:#eef1f4}
+.btn.w{width:100%}
+.big2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.step{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.step button{width:42px;height:44px;font-size:20px;background:#eef1f4}
+.step span{min-width:34px;text-align:center;font-weight:700}
+.qn{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.qn button{padding:7px 11px;border-radius:999px;background:#fff3e0;color:#a35f00;font-size:13px;font-weight:600}
+.hist{font-size:12px;color:var(--mut);margin-top:12px;line-height:1.5}
+.links{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}
+.links button{color:var(--mut);text-decoration:underline;padding:6px 0}
+
+/* Liste */
+.tabs{display:flex;gap:6px;margin:4px 0 10px;overflow-x:auto}
+.tabs button{flex:0 0 auto;padding:8px 12px;border-radius:999px;background:#eef1f4;font-size:14px;font-weight:600}
+.tabs button.on{background:var(--pri);color:#fff}
+.item{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);width:100%;text-align:left}
+.item .t{flex:1;min-width:0}
+.item .t b{display:block;font-size:15px}
+.item .t small{color:var(--mut);font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .r{font-weight:700;white-space:nowrap}
+.bar{height:6px;background:#eef1f4;border-radius:3px;overflow:hidden;margin-top:4px;display:flex}
+.bar i{display:block;height:100%}
+.empty{color:var(--mut);text-align:center;padding:30px 0}
+.sum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.sum div{background:#f4f6f8;border-radius:10px;padding:10px}
+.sum b{display:block;font-size:18px}
+.sum small{color:var(--mut);font-size:12px}
+
+/* Secteur */
+.srow{display:flex;align-items:center;gap:12px;width:100%;padding:12px 2px;border-bottom:1px solid var(--line);text-align:left}
+.srow .ck{width:24px;height:24px;border-radius:7px;border:2px solid #c3cad3;display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px;flex:0 0 auto}
+.srow.on .ck{background:var(--pri);border-color:var(--pri)}
+.srow .t{flex:1;font-size:15px}
+.srow small{color:var(--mut);font-size:12px}
+.sacts{display:flex;gap:8px;margin:8px 0}
+.sacts .btn{flex:1;padding:9px;font-size:13px}
+.sfoot{position:sticky;bottom:calc(-16px - var(--safe-b));background:#fff;padding:10px 0 4px;margin-top:6px}
+.chip.sect{background:rgba(255,255,255,.28)}
+.chip.sect.off{background:rgba(255,255,255,.1);opacity:.8}
+
+/* Menu */
+.mi{display:flex;align-items:center;gap:12px;width:100%;padding:13px 2px;border-bottom:1px solid var(--line);text-align:left;font-size:15px}
+.mi span{font-size:20px;width:26px;text-align:center}
+.mi.danger{color:var(--ko)}
+
+/* Chargement / toast / modale */
+#loader{position:fixed;inset:0;z-index:3000;background:rgba(244,246,248,.96);display:none;flex-direction:column;align-items:center;justify-content:center;padding:30px;text-align:center}
+#loader .sp{width:42px;height:42px;border:4px solid #d0d6dd;border-top-color:var(--pri);border-radius:50%;animation:rot 1s linear infinite;margin-bottom:14px}
+@keyframes rot{to{transform:rotate(360deg)}}
+#toast{position:fixed;left:50%;top:calc(var(--safe-t) + 100px);transform:translateX(-50%) translateY(-20px);z-index:4000;background:#1b2430;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%)}
+#modal{position:fixed;inset:0;z-index:3500;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;padding:20px}
+#modal .box{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:380px}
+#modal h3{margin:0 0 8px;font-size:17px}
+#modal p{margin:0 0 14px;color:var(--mut);font-size:14px;line-height:1.4}
+#modal .acts{display:flex;gap:8px}
+#modal .acts .btn{flex:1}
+#modal .fields{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+</style>
+</head>
+<body>
+
+<div id="top">
+  <div class="row">
+    <h1>📅 Calendriers Pasly</h1>
+    <div id="total">0 €</div>
+  </div>
+  <div id="chips">
+    <button class="chip sect" id="chSect">🗺 <span id="chSectT">Secteur</span></button>
+    <button class="chip" data-f="tous">Toutes <b id="cTous">0</b></button>
+    <button class="chip" data-f="todo"><i class="dot" style="background:var(--todo)"></i>À faire <b id="cTodo">0</b></button>
+    <button class="chip" data-f="vendu"><i class="dot" style="background:var(--ok)"></i>Vendus <b id="cVendu">0</b></button>
+    <button class="chip" data-f="repasser"><i class="dot" style="background:var(--rep)"></i>À repasser <b id="cRep">0</b></button>
+    <button class="chip" data-f="refus"><i class="dot" style="background:var(--ko)"></i>Refus <b id="cRefus">0</b></button>
+  </div>
+  <div id="prog"><i></i></div>
+</div>
+
+<div id="map"></div>
+
+<button class="fab" id="bLoc" title="Me localiser">📍</button>
+<button class="fab" id="bList" title="Listes">📋</button>
+<button class="fab" id="bMenu" title="Menu">☰</button>
+<button class="fab" id="bAdd" title="Ajouter un numéro">➕</button>
+<div id="addBanner"><span id="addTxt">Touche la carte à l'emplacement de la maison.</span><br><button id="addHere">📍 À ma position</button><button id="addCancel">Annuler</button></div>
+
+<div class="back" id="back"></div>
+
+<!-- Fiche maison -->
+<div class="sheet" id="sHouse">
+  <div class="grip"></div>
+  <h2 id="hAddr">—</h2>
+  <div class="sub" id="hRue"></div>
+  <span class="state" id="hState"></span>
+
+  <div class="lbl">Vendu — touche le montant pour valider</div>
+  <div class="seg" id="mode">
+    <button data-m="especes" class="on">💶 Espèces</button>
+    <button data-m="cheque">🧾 Chèque</button>
+    <button data-m="cb">💳 Autre</button>
+  </div>
+  <div class="rowf" style="margin-top:8px;justify-content:space-between">
+    <span class="sub">Calendriers</span>
+    <div class="step"><button id="nbM">−</button><span id="nb">1</span><button id="nbP">+</button></div>
+  </div>
+  <div class="grid" id="amts" style="margin-top:8px"></div>
+  <div class="rowf" style="margin-top:8px">
+    <input class="inp" id="amtOther" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Autre montant (€)">
+    <button class="btn ok" id="amtOk">Valider</button>
+  </div>
+
+  <div class="lbl">Pas de vente</div>
+  <input class="inp" id="note" placeholder="Note (facultatif)">
+  <div class="qn" id="qn">
+    <button>Absent</button><button>Revenir le week-end</button><button>Revenir en soirée</button><button>Pas de monnaie</button>
+  </div>
+  <div class="big2">
+    <button class="btn rep" id="bRep">🔁 À repasser</button>
+    <button class="btn ko" id="bKo">✖ Refus</button>
+  </div>
+
+  <button class="btn ghost w" id="bAddRue" style="margin-top:12px">➕ Ajouter un numéro dans cette rue</button>
+  <div class="hist" id="hHist"></div>
+  <div class="links">
+    <button id="bReset">Remettre « à faire »</button>
+    <button id="bHide">Masquer cette adresse</button>
+  </div>
+</div>
+
+<!-- Listes -->
+<div class="sheet" id="sList">
+  <div class="grip"></div>
+  <div class="tabs" id="ltabs">
+    <button data-t="bilan" class="on">Bilan</button>
+    <button data-t="repasser">À repasser</button>
+    <button data-t="vendu">Ventes</button>
+    <button data-t="rues">Par rue</button>
+  </div>
+  <div id="lBody"></div>
+</div>
+
+<!-- Menu -->
+<div class="sheet" id="sMenu">
+  <div class="grip"></div>
+  <h2 style="margin-bottom:8px">Menu</h2>
+  <button class="mi" id="mSect"><span>🗺</span>Choisir les rues de mon secteur</button>
+  <button class="mi" id="mAdd"><span>➕</span>Ajouter un numéro (rue existante ou nouvelle)</button>
+  <button class="mi" id="mPrix"><span>💶</span>Modifier les montants rapides</button>
+  <button class="mi" id="mHidden"><span>👁</span><span id="mHiddenT" style="width:auto;font-size:15px">Afficher les adresses masquées</span></button>
+  <button class="mi" id="mCsv"><span>📊</span>Exporter les ventes (CSV / Excel)</button>
+  <button class="mi" id="mSave"><span>💾</span>Sauvegarder (fichier de secours)</button>
+  <button class="mi" id="mRestore"><span>📂</span>Restaurer une sauvegarde</button>
+  <button class="mi" id="mReload"><span>🔄</span>Recharger les adresses de Pasly</button>
+  <button class="mi" id="mImport"><span>📥</span>Importer un fichier d'adresses (CSV BAL)</button>
+  <button class="mi danger" id="mNew"><span>🗑</span>Nouvelle campagne (tout effacer)</button>
+  <p class="sub" style="margin-top:12px">Les données restent sur ce téléphone. Pense à faire une sauvegarde de temps en temps.</p>
+</div>
+
+<!-- Secteur -->
+<div class="sheet" id="sSect">
+  <div class="grip"></div>
+  <h2>Mon secteur de vente</h2>
+  <div class="sub">Coche les rues de ta tournée. Les autres seront cachées.</div>
+  <input class="inp" id="sSearch" placeholder="🔍 Rechercher une rue" style="margin-top:10px">
+  <div class="sacts">
+    <button class="btn ghost" id="sAll">Tout cocher</button>
+    <button class="btn ghost" id="sNone">Tout décocher</button>
+  </div>
+  <div id="sBody"></div>
+  <div class="sfoot">
+    <button class="btn pri w" id="sOk">Valider le secteur</button>
+  </div>
+</div>
+
+<input type="file" id="fRestore" accept=".json,application/json" hidden>
+<input type="file" id="fImport" accept=".csv,text/csv" hidden>
+
+<div id="loader"><div class="sp"></div><div id="loadTxt">Chargement des adresses de Pasly…</div></div>
+<div id="toast"></div>
+<div id="modal"><div class="box"><h3 id="mdT"></h3><p id="mdP"></p><div class="fields" id="mdF"></div><div class="acts" id="mdA"></div></div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const INSEE = "02593";
+const CENTER = [49.4035, 3.2965];
+const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1"};
+const COL = {todo:"#8a94a3", vendu:"#2e7d32", repasser:"#e68a00", refus:"#c62828"};
+const LIB = {todo:"À faire", vendu:"Vendu", repasser:"À repasser", refus:"Refus"};
+const MODES = {especes:"Espèces", cheque:"Chèque", cb:"Autre"};
+
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+function load(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
+function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){ toast("⚠️ Enregistrement impossible sur ce téléphone"); } }
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function eur(n){ return (Math.round((n||0)*100)/100).toLocaleString("fr-FR", {minimumFractionDigits: (n%1? 2:0), maximumFractionDigits:2}) + " €"; }
+function norm(s){ return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]/g,""); }
+function keyOf(a){ return norm(a.num) + "|" + norm(a.rue); }
+function fmtDate(t){ const d = new Date(t); return d.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"}) + " " + d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); }
+
+let addrs = load(K.addr, []);
+let visits = load(K.visits, {});
+let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true}, load(K.cfg, {}));
+function sectActive(){ return cfg.useSect && cfg.secteur && cfg.secteur.length > 0; }
+function inSect(a){ return !sectActive() || cfg.secteur.includes(a.rue); }
+
+/* ---------- Toast & modale ---------- */
+let toastT;
+function toast(m){ const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(()=>t.classList.remove("show"), 2200); }
+function modal({title, text="", fields=[], ok="OK", cancel="Annuler", danger=false}){
+  return new Promise(res => {
+    $("#mdT").textContent = title; $("#mdP").textContent = text; $("#mdP").style.display = text ? "" : "none";
+    const F = $("#mdF"); F.innerHTML = "";
+    fields.forEach((f, n) => {
+      const i = document.createElement("input"); i.className = "inp"; i.placeholder = f.ph || ""; i.value = f.value || ""; if(f.type) i.type = f.type; if(f.mode) i.inputMode = f.mode; i.dataset.k = f.k; i.autocomplete = "off";
+      if(f.list){ const dl = document.createElement("datalist"); dl.id = "dl" + n; dl.innerHTML = f.list.map(x => `<option value="${esc(x)}">`).join(""); F.appendChild(dl); i.setAttribute("list", dl.id); }
+      F.appendChild(i);
+    });
+    F.style.display = fields.length ? "" : "none";
+    const A = $("#mdA"); A.innerHTML = "";
+    const close = v => { $("#modal").style.display = "none"; res(v); };
+    if(cancel){ const c = document.createElement("button"); c.className = "btn ghost"; c.textContent = cancel; c.onclick = () => close(null); A.appendChild(c); }
+    const o = document.createElement("button"); o.className = "btn " + (danger ? "ko" : "pri"); o.textContent = ok;
+    o.onclick = () => { const v = {}; F.querySelectorAll("input").forEach(i => v[i.dataset.k] = i.value.trim()); close(v); };
+    A.appendChild(o);
+    $("#modal").style.display = "flex";
+    const first = F.querySelector("input"); if(first) setTimeout(()=>first.focus(), 50);
+  });
+}
+
+/* ---------- Carte ---------- */
+const map = L.map("map", {zoomControl:false, attributionControl:true, tap:true}).setView(CENTER, 16);
+L.tileLayer("https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png", {maxZoom:20, maxNativeZoom:19, attribution:"© OpenStreetMap"}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const markers = {};
+
+const HOUSE = c => `<svg viewBox="0 0 24 24"><path d="M12 2.6 1.8 11.4h3V21h5.4v-5.6h3.6V21h5.4v-9.6h3z" fill="${c}" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+function sizeForZoom(z){ return z >= 19 ? 34 : z >= 18 ? 30 : z >= 17 ? 24 : z >= 16 ? 18 : 13; }
+function makeIcon(st, num, sel){
+  const s = sizeForZoom(map.getZoom());
+  return L.divIcon({className:"hm", iconSize:[s,s], iconAnchor:[s/2, s*0.9],
+    html:`<div class="h${sel?" sel":""}" style="position:relative">${HOUSE(COL[st])}<span class="n">${esc(num)}</span></div>`});
+}
+function statusOf(id){ return visits[id] ? visits[id].status : "todo"; }
+function visible(a){
+  if(a.hidden && !cfg.showHidden) return false;
+  if(!inSect(a)) return false;
+  return cfg.filtre === "tous" || statusOf(a.id) === cfg.filtre;
+}
+let selId = null;
+function drawAll(){
+  layer.clearLayers();
+  for(const k in markers) delete markers[k];
+  addrs.forEach(a => {
+    if(!visible(a)) return;
+    const m = L.marker([a.lat, a.lon], {icon: makeIcon(statusOf(a.id), a.num, a.id === selId), opacity: a.hidden ? .45 : 1, riseOnHover:true});
+    m.on("click", () => openHouse(a.id));
+    m.addTo(layer);
+    markers[a.id] = m;
+  });
+  $("#map").classList.toggle("showlbl", map.getZoom() >= 18);
+}
+function refreshMarker(id){
+  const a = addrs.find(x => x.id === id); if(!a) return;
+  if(!visible(a)){ if(markers[id]){ layer.removeLayer(markers[id]); delete markers[id]; } return; }
+  if(markers[id]) markers[id].setIcon(makeIcon(statusOf(id), a.num, id === selId));
+  else drawAll();
+}
+map.on("zoomend", drawAll);
+
+/* ---------- Statistiques ---------- */
+function stats(){
+  const s = {tous:0, todo:0, vendu:0, repasser:0, refus:0, total:0, cal:0, modes:{especes:0, cheque:0, cb:0}};
+  addrs.forEach(a => {
+    if(a.hidden || !inSect(a)) return;
+    s.tous++;
+    const v = visits[a.id], st = v ? v.status : "todo";
+    s[st]++;
+    if(st === "vendu"){ s.total += +v.montant || 0; s.cal += +v.nb || 0; s.modes[v.mode || "especes"] += +v.montant || 0; }
+  });
+  return s;
+}
+function updateStats(){
+  const s = stats();
+  $("#total").textContent = eur(s.total);
+  $("#cTous").textContent = s.tous; $("#cTodo").textContent = s.todo; $("#cVendu").textContent = s.vendu;
+  $("#cRep").textContent = s.repasser; $("#cRefus").textContent = s.refus;
+  const done = s.vendu + s.refus;
+  $("#prog i").style.width = s.tous ? (100*done/s.tous) + "%" : "0";
+  $$("#chips .chip[data-f]").forEach(c => c.classList.toggle("on", c.dataset.f === cfg.filtre));
+  const n = (cfg.secteur||[]).length;
+  $("#chSect").classList.toggle("off", !sectActive());
+  $("#chSectT").textContent = !n ? "Choisir mon secteur" : (cfg.useSect ? "Secteur : " + n + " rue" + (n>1?"s":"") : "Toute la commune");
+}
+// Puce secteur : sans secteur → ouvre la sélection ; sinon bascule secteur / toute la commune
+$("#chSect").onclick = () => {
+  if(!(cfg.secteur||[]).length){ openSect(); return; }
+  cfg.useSect = !cfg.useSect; save(K.cfg, cfg); updateStats(); drawAll(); fitAll();
+  toast(cfg.useSect ? "Affichage de ton secteur" : "Affichage de toute la commune");
+};
+
+/* ---------- Secteur ---------- */
+let sectDraft = [];
+function streets(){
+  const r = {};
+  addrs.forEach(a => { if(a.hidden) return; const x = r[a.rue] = r[a.rue] || {n:0, done:0}; x.n++; const st = statusOf(a.id); if(st === "vendu" || st === "refus") x.done++; });
+  return r;
+}
+function renderSect(){
+  const q = norm($("#sSearch").value), r = streets();
+  const names = Object.keys(r).sort((a,b) => a.localeCompare(b, "fr")).filter(n => !q || norm(n).includes(q));
+  $("#sBody").innerHTML = names.length ? names.map(n => `<button class="srow${sectDraft.includes(n) ? " on" : ""}" data-r="${esc(n)}"><span class="ck">✓</span><span class="t">${esc(n)}<br><small>${r[n].n} adresse${r[n].n>1?"s":""}${r[n].done ? " · " + r[n].done + " faite" + (r[n].done>1?"s":"") : ""}</small></span></button>`).join("") : `<div class="empty">${addrs.length ? "Aucune rue trouvée" : "Adresses pas encore chargées"}</div>`;
+  $$("#sBody .srow").forEach(b => b.onclick = () => {
+    const n = b.dataset.r, i = sectDraft.indexOf(n);
+    if(i >= 0) sectDraft.splice(i, 1); else sectDraft.push(n);
+    b.classList.toggle("on", i < 0); updateSectBtn();
+  });
+  updateSectBtn();
+}
+function updateSectBtn(){ const n = sectDraft.length; $("#sOk").textContent = n ? "Valider le secteur (" + n + " rue" + (n>1?"s":"") + ")" : "Valider : toute la commune"; }
+function openSect(){ sectDraft = (cfg.secteur||[]).slice(); $("#sSearch").value = ""; renderSect(); showSheet("#sSect"); }
+$("#sSearch").oninput = renderSect;
+$("#sAll").onclick = () => { const q = norm($("#sSearch").value); Object.keys(streets()).forEach(n => { if((!q || norm(n).includes(q)) && !sectDraft.includes(n)) sectDraft.push(n); }); renderSect(); };
+$("#sNone").onclick = () => { const q = norm($("#sSearch").value); sectDraft = q ? sectDraft.filter(n => !norm(n).includes(q)) : []; renderSect(); };
+$("#sOk").onclick = () => {
+  cfg.secteur = sectDraft.slice(); cfg.useSect = true; save(K.cfg, cfg);
+  closeSheets(); updateStats(); drawAll(); fitAll();
+  toast(cfg.secteur.length ? "Secteur enregistré : " + cfg.secteur.length + " rue" + (cfg.secteur.length>1?"s":"") : "Toute la commune affichée");
+};
+$("#mSect").onclick = openSect;
+$$("#chips .chip[data-f]").forEach(c => c.onclick = () => { cfg.filtre = c.dataset.f; save(K.cfg, cfg); updateStats(); drawAll(); });
+
+/* ---------- Feuilles ---------- */
+let openSheet = null;
+function showSheet(id){
+  closeSheets(true);
+  $(id).classList.add("open"); $("#back").style.display = "block"; openSheet = id;
+}
+function closeSheets(keepSel){
+  $$(".sheet").forEach(s => s.classList.remove("open")); $("#back").style.display = "none"; openSheet = null;
+  if(!keepSel && selId){ const p = selId; selId = null; refreshMarker(p); }
+}
+$("#back").onclick = () => closeSheets();
+// glisser vers le bas pour fermer
+$$(".sheet").forEach(sh => {
+  let y0 = null;
+  sh.addEventListener("touchstart", e => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; }, {passive:true});
+  sh.addEventListener("touchend", e => { if(y0 !== null && e.changedTouches[0].clientY - y0 > 90) closeSheets(); y0 = null; }, {passive:true});
+});
+
+/* ---------- Fiche maison ---------- */
+let nb = 1, curMode = cfg.mode || "especes";
+function renderAmts(){
+  const v = selId && visits[selId];
+  $("#amts").innerHTML = cfg.prix.map(p => `<button class="amt${v && v.status==="vendu" && +v.montant===p*nb ? " cur":""}" data-p="${p}">${eur(p*nb)}</button>`).join("");
+  $$("#amts .amt").forEach(b => b.onclick = () => setVendu(+b.dataset.p * nb));
+}
+function setMode(m){ curMode = m; cfg.mode = m; save(K.cfg, cfg); $$("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); }
+$$("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+$("#nbM").onclick = () => { nb = Math.max(1, nb-1); $("#nb").textContent = nb; renderAmts(); };
+$("#nbP").onclick = () => { nb = Math.min(20, nb+1); $("#nb").textContent = nb; renderAmts(); };
+$$("#qn button").forEach(b => b.onclick = () => { $("#note").value = b.textContent; });
+
+function openHouse(id){
+  const a = addrs.find(x => x.id === id); if(!a) return;
+  const prev = selId; selId = id; if(prev) refreshMarker(prev); refreshMarker(id);
+  const v = visits[id], st = v ? v.status : "todo";
+  $("#hAddr").textContent = a.num + " " + a.rue;
+  $("#hRue").textContent = a.manual ? "Maison ajoutée à la main" : "Pasly";
+  $("#hState").textContent = LIB[st] + (st === "vendu" ? " · " + eur(v.montant) + " · " + MODES[v.mode||"especes"] : "");
+  $("#hState").style.background = COL[st];
+  nb = v && v.nb ? v.nb : 1; $("#nb").textContent = nb;
+  setMode(v && v.mode ? v.mode : (cfg.mode || "especes"));
+  $("#amtOther").value = "";
+  $("#note").value = v && v.note ? v.note : "";
+  const h = (v && v.hist) || [];
+  $("#hHist").innerHTML = h.length ? "Passages : " + h.slice().reverse().map(x => `${fmtDate(x.t)} — ${LIB[x.s]}${x.m ? " " + eur(x.m) : ""}`).join("<br>") : "";
+  $("#bHide").textContent = a.hidden ? "Ré-afficher cette adresse" : (a.manual ? "Supprimer cette maison" : "Masquer (pas d'habitation)");
+  renderAmts();
+  showSheet("#sHouse");
+}
+function record(status, extra){
+  if(!selId) return;
+  const old = visits[selId] || {};
+  const hist = (old.hist || []).concat([{t: Date.now(), s: status, m: extra && extra.montant || 0}]);
+  visits[selId] = Object.assign({status, note: $("#note").value.trim(), t: Date.now(), hist}, extra || {});
+  save(K.visits, visits);
+  const id = selId; closeSheets(); refreshMarker(id); updateStats();
+  if(navigator.vibrate) navigator.vibrate(30);
+}
+function setVendu(m){
+  if(!(m > 0)){ toast("Montant invalide"); return; }
+  record("vendu", {montant: Math.round(m*100)/100, nb, mode: curMode});
+  toast("✅ Vendu " + eur(m) + " (" + MODES[curMode].toLowerCase() + ")");
+}
+$("#amtOk").onclick = () => setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
+$("#bRep").onclick = () => { record("repasser"); toast("🔁 À repasser"); };
+$("#bKo").onclick = () => { record("refus"); toast("✖ Refus enregistré"); };
+$("#bReset").onclick = () => { if(!selId) return; delete visits[selId]; save(K.visits, visits); const id = selId; closeSheets(); refreshMarker(id); updateStats(); toast("Remis à faire"); };
+$("#bHide").onclick = async () => {
+  const a = addrs.find(x => x.id === selId); if(!a) return;
+  if(a.manual && !a.hidden){
+    const r = await modal({title:"Supprimer cette maison ?", text:a.num + " " + a.rue, ok:"Supprimer", danger:true});
+    if(!r) return;
+    addrs = addrs.filter(x => x.id !== a.id); delete visits[a.id];
+    save(K.addr, addrs); save(K.visits, visits); selId = null; closeSheets(); drawAll(); updateStats(); return;
+  }
+  a.hidden = !a.hidden; save(K.addr, addrs);
+  const id = selId; closeSheets(); refreshMarker(id); drawAll(); updateStats();
+  toast(a.hidden ? "Adresse masquée" : "Adresse ré-affichée");
+};
+
+/* ---------- Listes ---------- */
+let curTab = "bilan";
+$$("#ltabs button").forEach(b => b.onclick = () => { curTab = b.dataset.t; $$("#ltabs button").forEach(x => x.classList.toggle("on", x === b)); renderList(); });
+function numSort(a, b){ return a.rue.localeCompare(b.rue, "fr") || (parseInt(a.num)||0) - (parseInt(b.num)||0) || a.num.localeCompare(b.num); }
+function itemHtml(a, right, small){
+  const st = statusOf(a.id);
+  return `<button class="item" data-id="${esc(a.id)}"><i class="dot" style="background:${COL[st]};width:12px;height:12px"></i><span class="t"><b>${esc(a.num)} ${esc(a.rue)}</b>${small ? `<small>${esc(small)}</small>` : ""}</span><span class="r">${right || ""}</span></button>`;
+}
+function renderList(){
+  const B = $("#lBody"), live = addrs.filter(a => !a.hidden && inSect(a));
+  if(curTab === "bilan"){
+    const s = stats();
+    B.innerHTML = `<div class="sum">
+      <div><b>${eur(s.total)}</b><small>Total encaissé</small></div>
+      <div><b>${s.cal}</b><small>Calendriers vendus</small></div>
+      <div><b>${eur(s.modes.especes)}</b><small>Espèces</small></div>
+      <div><b>${eur(s.modes.cheque)}</b><small>Chèques</small></div>
+      <div><b>${s.vendu ? eur(s.total/s.vendu) : "—"}</b><small>Moyenne par vente</small></div>
+      <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
+      <div><b>${s.repasser}</b><small>À repasser</small></div>
+      <div><b>${s.todo}</b><small>Pas encore faites</small></div>
+    </div><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus</p>`;
+    return;
+  }
+  let html = "";
+  if(curTab === "repasser"){
+    const l = live.filter(a => statusOf(a.id) === "repasser").sort(numSort);
+    html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, (v.hist||[]).length + "×", (v.note ? v.note + " · " : "") + fmtDate(v.t)); }).join("") : `<div class="empty">Aucune maison à repasser 👍</div>`;
+  } else if(curTab === "vendu"){
+    const l = live.filter(a => statusOf(a.id) === "vendu").sort((a,b) => visits[b.id].t - visits[a.id].t);
+    html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, eur(v.montant), MODES[v.mode||"especes"] + " · " + (v.nb||1) + " cal. · " + fmtDate(v.t)); }).join("") : `<div class="empty">Pas encore de vente</div>`;
+  } else {
+    const rues = {};
+    live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, todo:0, vendu:0, repasser:0, refus:0, eur:0, first:a}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu") r.eur += +visits[a.id].montant || 0; });
+    html = Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n];
+      const seg = k => `<i style="width:${100*r[k]/r.n}%;background:${COL[k]}"></i>`;
+      return `<button class="item" data-rue="${esc(n)}"><span class="t"><b>${esc(n)}</b><small>${r.vendu + r.refus}/${r.n} faites · ${r.repasser} à repasser · ${r.todo} restantes</small><div class="bar">${seg("vendu")}${seg("repasser")}${seg("refus")}</div></span><span class="r">${eur(r.eur)}</span></button>`; }).join("") || `<div class="empty">Aucune adresse</div>`;
+  }
+  B.innerHTML = html;
+  B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
+  B.querySelectorAll("[data-rue]").forEach(b => b.onclick = () => { const pts = live.filter(a => a.rue === b.dataset.rue).map(a => [a.lat, a.lon]); closeSheets(); if(pts.length) map.fitBounds(pts, {padding:[60,60], maxZoom:19}); });
+}
+$("#bList").onclick = () => { renderList(); showSheet("#sList"); };
+$("#bMenu").onclick = () => { $("#mHiddenT").textContent = cfg.showHidden ? "Cacher les adresses masquées" : "Afficher les adresses masquées"; showSheet("#sMenu"); };
+
+/* ---------- Géolocalisation ---------- */
+let watchId = null, meMk = null, meCircle = null, firstFix = false;
+$("#bLoc").onclick = () => {
+  if(watchId !== null){ navigator.geolocation.clearWatch(watchId); watchId = null; $("#bLoc").classList.remove("on"); if(meMk){ map.removeLayer(meMk); map.removeLayer(meCircle); meMk = null; } return; }
+  if(!navigator.geolocation){ toast("Localisation indisponible"); return; }
+  firstFix = true; $("#bLoc").classList.add("on");
+  watchId = navigator.geolocation.watchPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude];
+    if(!meMk){ meCircle = L.circle(ll, {radius:p.coords.accuracy, color:"#1a73e8", weight:1, fillOpacity:.1}).addTo(map); meMk = L.circleMarker(ll, {radius:8, color:"#fff", weight:3, fillColor:"#1a73e8", fillOpacity:1}).addTo(map); }
+    else { meMk.setLatLng(ll); meCircle.setLatLng(ll).setRadius(p.coords.accuracy); }
+    if(firstFix){ map.setView(ll, Math.max(map.getZoom(), 18)); firstFix = false; }
+  }, e => { toast("Position refusée ou indisponible"); $("#bLoc").classList.remove("on"); watchId = null; }, {enableHighAccuracy:true, maximumAge:5000});
+};
+
+/* ---------- Ajout manuel d'un numéro ---------- */
+let addMode = false, addRue = "";
+function setAddMode(on, rue){
+  addMode = on; addRue = on ? (rue || "") : "";
+  $("#addTxt").textContent = addRue ? "Touche la carte pour placer le nouveau numéro dans « " + addRue + " »." : "Touche la carte à l'emplacement de la maison.";
+  $("#addHere").style.display = meMk ? "" : "none";
+  $("#addBanner").style.display = on ? "block" : "none"; $("#map").style.cursor = on ? "crosshair" : "";
+}
+$("#mAdd").onclick = () => { closeSheets(); setAddMode(true); };
+$("#bAdd").onclick = () => { closeSheets(); setAddMode(!addMode); };
+$("#addCancel").onclick = () => setAddMode(false);
+$("#addHere").onclick = () => { if(meMk) addAt(meMk.getLatLng()); };
+$("#bAddRue").onclick = () => { const a = addrs.find(x => x.id === selId); closeSheets(); setAddMode(true, a ? a.rue : ""); };
+map.on("click", e => { if(addMode) addAt(e.latlng); });
+
+async function addAt(ll){
+  const preset = addRue; setAddMode(false);
+  let near = null, dmin = Infinity;
+  addrs.forEach(a => { const d = map.distance(ll, [a.lat, a.lon]); if(d < dmin){ dmin = d; near = a; } });
+  const rues = Array.from(new Set(addrs.map(a => a.rue))).sort((a,b) => a.localeCompare(b, "fr"));
+  const r = await modal({title:"Ajouter un numéro", text:"Choisis une rue existante ou tape le nom d'une nouvelle rue.",
+    fields:[{k:"num", ph:"Numéro (ex. 12 bis)", mode:"text"}, {k:"rue", ph:"Rue", value: preset || (near && dmin < 150 ? near.rue : ""), list: rues}], ok:"Ajouter"});
+  if(!r) return;
+  if(!r.rue){ toast("Indique au moins la rue"); return; }
+  // reprend l'orthographe exacte d'une rue existante si elle correspond
+  const rue = rues.find(x => norm(x) === norm(r.rue)) || r.rue;
+  const num = r.num || "s/n";
+  const dup = addrs.find(x => !x.hidden && norm(x.num) === norm(num) && norm(x.rue) === norm(rue));
+  if(dup){
+    const c = await modal({title:"Ce numéro existe déjà", text: num + " " + rue + " est déjà sur la carte. L'ajouter quand même ?", ok:"Ajouter quand même"});
+    if(!c){ map.setView([dup.lat, dup.lon], 19); openHouse(dup.id); return; }
+  }
+  const a = {id:"man_" + Date.now(), num, rue, lat:ll.lat, lon:ll.lng, manual:true};
+  addrs.push(a); save(K.addr, addrs);
+  // une nouvelle rue est ajoutée au secteur pour rester visible
+  if(sectActive() && !cfg.secteur.includes(rue)){ cfg.secteur.push(rue); save(K.cfg, cfg); }
+  if(cfg.filtre !== "tous" && cfg.filtre !== "todo"){ cfg.filtre = "tous"; save(K.cfg, cfg); }
+  drawAll(); updateStats(); toast("➕ " + num + " " + rue + " ajouté"); openHouse(a.id);
+}
+
+/* ---------- Menu : actions ---------- */
+$("#mPrix").onclick = async () => {
+  const r = await modal({title:"Montants rapides", text:"Montants proposés pour 1 calendrier, séparés par des espaces.", fields:[{k:"p", value:cfg.prix.join(" "), mode:"decimal"}], ok:"Enregistrer"});
+  if(!r) return;
+  const p = r.p.split(/[\s;]+/).map(x => parseFloat(x.replace(",", "."))).filter(x => x > 0).slice(0, 8);
+  if(!p.length){ toast("Aucun montant valide"); return; }
+  cfg.prix = p; save(K.cfg, cfg); toast("Montants enregistrés");
+};
+$("#mHidden").onclick = () => { cfg.showHidden = !cfg.showHidden; save(K.cfg, cfg); closeSheets(); drawAll(); toast(cfg.showHidden ? "Adresses masquées visibles (en transparent)" : "Adresses masquées cachées"); };
+
+async function shareOrDownload(name, content, type){
+  const blob = new Blob([content], {type});
+  try{
+    const file = new File([blob], name, {type});
+    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:name}); return; }
+  }catch(e){ if(e && e.name === "AbortError") return; }
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+const stamp = () => new Date().toISOString().slice(0,10);
+$("#mCsv").onclick = () => {
+  const q = s => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"';
+  const rows = [["Rue","Numéro","Statut","Montant","Calendriers","Paiement","Note","Dernier passage","Nb passages"]];
+  addrs.filter(a => !a.hidden && inSect(a)).sort(numSort).forEach(a => {
+    const v = visits[a.id], st = v ? v.status : "todo";
+    rows.push([a.rue, a.num, LIB[st], st === "vendu" ? String(v.montant).replace(".", ",") : "", st === "vendu" ? v.nb || 1 : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0]);
+  });
+  const s = stats();
+  rows.push([], ["TOTAL", "", "", String(s.total).replace(".", ","), s.cal], ["Espèces", "", "", String(s.modes.especes).replace(".", ",")], ["Chèques", "", "", String(s.modes.cheque).replace(".", ",")], ["Autre", "", "", String(s.modes.cb).replace(".", ",")]);
+  shareOrDownload("calendriers-pasly-" + stamp() + ".csv", "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "text/csv");
+  closeSheets();
+};
+$("#mSave").onclick = () => { shareOrDownload("sauvegarde-calendriers-" + stamp() + ".json", JSON.stringify({app:"calendriers-pasly", v:1, date:Date.now(), addrs, visits, cfg}), "application/json"); closeSheets(); };
+$("#mRestore").onclick = () => $("#fRestore").click();
+$("#fRestore").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if(!f) return;
+  try{
+    const d = JSON.parse(await f.text());
+    if(d.app !== "calendriers-pasly" || !Array.isArray(d.addrs)) throw 0;
+    const r = await modal({title:"Restaurer la sauvegarde ?", text:"Les données actuelles seront remplacées (" + d.addrs.length + " adresses, " + Object.keys(d.visits||{}).length + " passages).", ok:"Restaurer", danger:true});
+    if(!r) return;
+    addrs = d.addrs; visits = d.visits || {}; cfg = Object.assign(cfg, d.cfg || {});
+    save(K.addr, addrs); save(K.visits, visits); save(K.cfg, cfg);
+    closeSheets(); drawAll(); updateStats(); toast("Sauvegarde restaurée");
+  }catch(err){ toast("Fichier de sauvegarde invalide"); }
+};
+$("#mNew").onclick = async () => {
+  const r = await modal({title:"Nouvelle campagne ?", text:"Toutes les ventes, refus et « à repasser » seront effacés. Les adresses sont conservées. Fais une sauvegarde avant si besoin.", ok:"Tout effacer", danger:true});
+  if(!r) return;
+  visits = {}; save(K.visits, visits); closeSheets(); drawAll(); updateStats(); toast("Nouvelle campagne prête");
+};
+$("#mReload").onclick = async () => {
+  const r = await modal({title:"Recharger les adresses ?", text:"Les adresses officielles seront re-téléchargées. Tes ventes, maisons ajoutées et adresses masquées sont conservées.", ok:"Recharger"});
+  if(!r) return; closeSheets(); fetchAddresses(true);
+};
+$("#mImport").onclick = () => $("#fImport").click();
+$("#fImport").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if(!f) return;
+  try{
+    const list = parseBalCsv(await f.text());
+    if(!list.length) throw 0;
+    mergeAddresses(list); closeSheets(); toast(list.length + " adresses importées");
+  }catch(err){ toast("Fichier CSV non reconnu"); }
+};
+
+/* ---------- Chargement des adresses ---------- */
+function parseBalCsv(txt){
+  const lines = txt.replace(/^﻿/, "").split(/\r?\n/).filter(l => l.trim());
+  const sep = (lines[0].match(/;/g)||[]).length >= (lines[0].match(/,/g)||[]).length ? ";" : ",";
+  const split = l => { const out = []; let cur = "", q = false; for(const ch of l){ if(ch === '"'){ q = !q; } else if(ch === sep && !q){ out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out; };
+  const H = split(lines[0]).map(h => norm(h));
+  const ix = n => n.map(x => H.indexOf(x)).find(i => i >= 0);
+  const iNum = ix(["numero","housenumber"]), iSuf = ix(["suffixe","rep"]), iRue = ix(["voienom","nomvoie","street","nomvoie"]), iLat = ix(["lat","latitude"]), iLon = ix(["long","lon","longitude"]), iId = ix(["cleinterop","id","uidadresse"]), iCom = ix(["communeinsee","codeinsee","codecommune"]);
+  if(iNum === undefined || iRue === undefined || iLat === undefined || iLon === undefined) return [];
+  const out = [];
+  lines.slice(1).forEach(l => {
+    const c = split(l);
+    if(iCom !== undefined && c[iCom] && c[iCom] !== INSEE) return;
+    const num = String(c[iNum]||"").trim(); if(!num || num === "99999") return;
+    const lat = parseFloat(String(c[iLat]).replace(",", ".")), lon = parseFloat(String(c[iLon]).replace(",", "."));
+    if(!isFinite(lat) || !isFinite(lon)) return;
+    const suf = iSuf !== undefined ? String(c[iSuf]||"").trim() : "";
+    out.push({id: (iId !== undefined && c[iId]) || ("csv_" + norm(num + suf + c[iRue])), num: num + (suf ? " " + suf : ""), rue: String(c[iRue]).trim(), lat, lon});
+  });
+  return out;
+}
+
+async function fromBAN(onProg){
+  const base = "https://plateforme.adresse.data.gouv.fr/lookup/";
+  const r = await fetch(base + INSEE); if(!r.ok) throw new Error("BAN " + r.status);
+  const c = await r.json();
+  const voies = (c.voies || []).filter(v => (v.nbNumeros || 0) > 0 || v.nbNumeros === undefined);
+  if(!voies.length) throw new Error("BAN vide");
+  const out = []; let done = 0;
+  for(let i = 0; i < voies.length; i += 6){
+    await Promise.all(voies.slice(i, i+6).map(async v => {
+      try{
+        const rr = await fetch(base + encodeURIComponent(v.idVoie || v.id)); if(!rr.ok) return;
+        const d = await rr.json();
+        (d.numeros || []).forEach(n => {
+          const p = (n.position && n.position.coordinates) ? n.position : (n.positions && n.positions[0] && (n.positions[0].position || n.positions[0]));
+          const co = p && p.coordinates; if(!co) return;
+          if(String(n.numero) === "99999") return;
+          out.push({id: n.cleInterop || n.id || (v.idVoie + "_" + n.numero + (n.suffixe||"")), num: String(n.numero) + (n.suffixe ? " " + n.suffixe : ""), rue: d.nomVoie || v.nomVoie, lat: co[1], lon: co[0]});
+        });
+      }catch(e){}
+      done++; onProg && onProg(done, voies.length);
+    }));
+  }
+  if(!out.length) throw new Error("BAN sans numéros");
+  return out;
+}
+async function fromOSM(){
+  const q = `[out:json][timeout:40];area["ref:INSEE"="${INSEE}"]["boundary"="administrative"]->.a;(node["addr:housenumber"](area.a);way["addr:housenumber"](area.a););out center tags;`;
+  const r = await fetch("https://overpass-api.de/api/interpreter", {method:"POST", body:"data=" + encodeURIComponent(q), headers:{"Content-Type":"application/x-www-form-urlencoded"}});
+  if(!r.ok) throw new Error("OSM " + r.status);
+  const d = await r.json();
+  const out = (d.elements || []).map(e => {
+    const lat = e.lat || (e.center && e.center.lat), lon = e.lon || (e.center && e.center.lon), t = e.tags || {};
+    if(!lat || !t["addr:street"]) return null;
+    return {id: "osm_" + e.type + e.id, num: t["addr:housenumber"], rue: t["addr:street"], lat, lon};
+  }).filter(Boolean);
+  if(!out.length) throw new Error("OSM vide");
+  return out;
+}
+function mergeAddresses(list){
+  // conserve maisons ajoutées, adresses masquées et ventes (rattachées par numéro + rue si l'identifiant change)
+  const oldById = {}, oldByKey = {};
+  addrs.forEach(a => { oldById[a.id] = a; oldByKey[keyOf(a)] = a; });
+  const seen = new Set(), next = [];
+  list.forEach(n => {
+    if(seen.has(n.id)) return; seen.add(n.id);
+    const old = oldById[n.id] || oldByKey[keyOf(n)];
+    if(old){
+      if(old.hidden) n.hidden = true;
+      if(old.id !== n.id && visits[old.id] && !visits[n.id]){ visits[n.id] = visits[old.id]; delete visits[old.id]; }
+    }
+    next.push(n);
+  });
+  const keys = new Set(next.map(keyOf));
+  addrs.filter(a => a.manual && !keys.has(keyOf(a))).forEach(a => next.push(a));
+  addrs = next; save(K.addr, addrs); save(K.visits, visits);
+  drawAll(); updateStats();
+}
+async function fetchAddresses(manual){
+  $("#loader").style.display = "flex"; $("#loadTxt").textContent = "Chargement des adresses de Pasly…";
+  let list = null;
+  try{
+    list = await fromBAN((d, t) => { $("#loadTxt").textContent = "Adresses officielles : rue " + d + " / " + t; });
+  }catch(e){
+    $("#loadTxt").textContent = "Base Adresse Nationale indisponible, essai OpenStreetMap…";
+    try{ list = await fromOSM(); }catch(e2){ list = null; }
+  }
+  $("#loader").style.display = "none";
+  if(list){ mergeAddresses(list); toast(list.length + " adresses chargées"); if(!manual) fitAll(); }
+  else {
+    await modal({title:"Adresses non chargées", text:"Pas de connexion ou service indisponible. Réessaie plus tard via Menu › Recharger, importe un fichier CSV BAL de Pasly (adresse.data.gouv.fr), ou ajoute les maisons à la main via Menu › Ajouter.", ok:"Compris", cancel:null});
+  }
+}
+function fitAll(){ const pts = addrs.filter(a => !a.hidden && inSect(a)).map(a => [a.lat, a.lon]); if(pts.length) map.fitBounds(pts, {padding:[30,30]}); }
+
+/* ---------- Démarrage ---------- */
+updateStats(); drawAll();
+if(addrs.filter(a => !a.manual).length === 0) fetchAddresses(false); else fitAll();
+</script>
+</body>
+</html>
