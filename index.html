@@ -139,6 +139,30 @@ input,textarea,select{font:inherit;font-size:16px}
 #modal .acts{display:flex;gap:8px}
 #modal .acts .btn{flex:1}
 #modal .fields{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+
+/* Impression */
+#print{display:none}
+@media print{
+  @page{size:A4;margin:14mm}
+  html,body{height:auto;overflow:visible;background:#fff}
+  body>*:not(#print){display:none!important}
+  #print{display:block;color:#000;font-size:11pt}
+  #print h1{font-size:18pt;margin:0 0 2mm}
+  #print h2{font-size:13pt;margin:7mm 0 2mm;border-bottom:1.5px solid #000;padding-bottom:1mm}
+  #print .meta{color:#444;font-size:10pt;margin-bottom:4mm}
+  #print .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm}
+  #print .kpi div{border:1px solid #999;border-radius:2mm;padding:2.5mm}
+  #print .kpi b{display:block;font-size:14pt}
+  #print .kpi small{font-size:9pt;color:#444}
+  #print table{width:100%;border-collapse:collapse;font-size:9.5pt}
+  #print th,#print td{border:1px solid #bbb;padding:1.4mm 2mm;text-align:left;vertical-align:top}
+  #print th{background:#eee}
+  #print td.n,#print th.n{text-align:right;white-space:nowrap}
+  #print tr{page-break-inside:avoid}
+  #print tfoot td{font-weight:700;background:#f4f4f4}
+  #print .sign{margin-top:10mm;display:grid;grid-template-columns:1fr 1fr;gap:10mm;font-size:10pt}
+  #print .sign div{border-top:1px solid #000;padding-top:2mm;height:20mm}
+}
 </style>
 </head>
 <body>
@@ -230,6 +254,7 @@ input,textarea,select{font:inherit;font-size:16px}
   <button class="mi" id="mAdd"><span>➕</span>Ajouter un numéro (rue existante ou nouvelle)</button>
   <button class="mi" id="mPrix"><span>💶</span>Modifier les montants rapides</button>
   <button class="mi" id="mHidden"><span>👁</span><span id="mHiddenT" style="width:auto;font-size:15px">Afficher les adresses masquées</span></button>
+  <button class="mi" id="mPrint"><span>🖨</span>Imprimer le récapitulatif</button>
   <button class="mi" id="mCsv"><span>📊</span>Exporter les ventes (CSV / Excel)</button>
   <button class="mi" id="mSave"><span>💾</span>Sauvegarder (fichier de secours)</button>
   <button class="mi" id="mRestore"><span>📂</span>Restaurer une sauvegarde</button>
@@ -259,6 +284,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <input type="file" id="fImport" accept=".csv,text/csv" hidden>
 
 <div id="loader"><div class="sp"></div><div id="loadTxt">Chargement des adresses de Pasly…</div></div>
+<div id="print"></div>
 <div id="toast"></div>
 <div id="modal"><div class="box"><h3 id="mdT"></h3><p id="mdP"></p><div class="fields" id="mdF"></div><div class="acts" id="mdA"></div></div></div>
 
@@ -515,7 +541,8 @@ function renderList(){
       <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
       <div><b>${s.repasser}</b><small>À repasser</small></div>
       <div><b>${s.todo}</b><small>Pas encore faites</small></div>
-    </div><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus</p>`;
+    </div><button class="btn pri w" id="lPrint" style="margin:6px 0 10px">🖨 Imprimer le récapitulatif</button><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus</p>`;
+    $("#lPrint").onclick = printRecap;
     return;
   }
   let html = "";
@@ -614,6 +641,54 @@ async function shareOrDownload(name, content, type){
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 const stamp = () => new Date().toISOString().slice(0,10);
+/* ---------- Impression du récapitulatif ---------- */
+function printRecap(){
+  const s = stats(), live = addrs.filter(a => !a.hidden && inSect(a)).sort(numSort);
+  const now = new Date();
+  const scope = sectActive() ? "Secteur : " + cfg.secteur.slice().sort((a,b) => a.localeCompare(b, "fr")).join(", ") : "Toute la commune";
+  // par rue
+  const rues = {};
+  live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, vendu:0, repasser:0, refus:0, todo:0, cal:0, eur:0}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
+  const rueRows = Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n]; return `<tr><td>${esc(n)}</td><td class="n">${r.n}</td><td class="n">${r.vendu}</td><td class="n">${r.cal}</td><td class="n">${r.repasser}</td><td class="n">${r.refus}</td><td class="n">${r.todo}</td><td class="n">${eur(r.eur)}</td></tr>`; }).join("");
+  const ventes = live.filter(a => statusOf(a.id) === "vendu");
+  const venteRows = ventes.map(a => { const v = visits[a.id]; return `<tr><td>${esc(a.rue)}</td><td>${esc(a.num)}</td><td class="n">${v.nb || 1}</td><td>${MODES[v.mode || "especes"]}</td><td>${fmtDate(v.t)}</td><td class="n">${eur(v.montant)}</td></tr>`; }).join("");
+  const rep = live.filter(a => statusOf(a.id) === "repasser");
+  const repRows = rep.map(a => { const v = visits[a.id]; return `<tr><td>${esc(a.rue)}</td><td>${esc(a.num)}</td><td>${esc(v.note || "")}</td><td class="n">${(v.hist || []).length}</td><td>${fmtDate(v.t)}</td></tr>`; }).join("");
+
+  $("#print").innerHTML = `
+    <h1>Vente de calendriers — Pasly</h1>
+    <div class="meta">Récapitulatif édité le ${now.toLocaleDateString("fr-FR", {weekday:"long", day:"numeric", month:"long", year:"numeric"})} à ${now.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"})}<br>${esc(scope)}</div>
+    <div class="kpi">
+      <div><b>${eur(s.total)}</b><small>Total encaissé</small></div>
+      <div><b>${eur(s.modes.especes)}</b><small>Espèces</small></div>
+      <div><b>${eur(s.modes.cheque)}</b><small>Chèques</small></div>
+      <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
+      <div><b>${s.cal}</b><small>Calendriers vendus</small></div>
+      <div><b>${s.vendu}</b><small>Ventes</small></div>
+      <div><b>${s.vendu ? eur(s.total / s.vendu) : "—"}</b><small>Moyenne par vente</small></div>
+      <div><b>${s.tous}</b><small>Adresses</small></div>
+      <div><b>${s.repasser}</b><small>À repasser</small></div>
+      <div><b>${s.refus}</b><small>Refus</small></div>
+      <div><b>${s.todo}</b><small>Non visitées</small></div>
+      <div><b>${s.tous ? Math.round(100 * (s.vendu + s.refus) / s.tous) : 0} %</b><small>Avancement</small></div>
+    </div>
+    <h2>Par rue</h2>
+    <table><thead><tr><th>Rue</th><th class="n">Adr.</th><th class="n">Ventes</th><th class="n">Cal.</th><th class="n">À rep.</th><th class="n">Refus</th><th class="n">Restant</th><th class="n">Montant</th></tr></thead>
+    <tbody>${rueRows || `<tr><td colspan="8">Aucune adresse</td></tr>`}</tbody>
+    <tfoot><tr><td>Total</td><td class="n">${s.tous}</td><td class="n">${s.vendu}</td><td class="n">${s.cal}</td><td class="n">${s.repasser}</td><td class="n">${s.refus}</td><td class="n">${s.todo}</td><td class="n">${eur(s.total)}</td></tr></tfoot></table>
+    <h2>Détail des ventes (${ventes.length})</h2>
+    <table><thead><tr><th>Rue</th><th>N°</th><th class="n">Cal.</th><th>Paiement</th><th>Date</th><th class="n">Montant</th></tr></thead>
+    <tbody>${venteRows || `<tr><td colspan="6">Aucune vente</td></tr>`}</tbody>
+    <tfoot><tr><td colspan="5">Total</td><td class="n">${eur(s.total)}</td></tr></tfoot></table>
+    <h2>Maisons à repasser (${rep.length})</h2>
+    <table><thead><tr><th>Rue</th><th>N°</th><th>Note</th><th class="n">Passages</th><th>Dernier passage</th></tr></thead>
+    <tbody>${repRows || `<tr><td colspan="5">Aucune</td></tr>`}</tbody></table>
+    <div class="sign"><div>Remis par :</div><div>Reçu par :</div></div>`;
+  closeSheets();
+  setTimeout(() => window.print(), 300);
+}
+$("#mPrint").onclick = printRecap;
+
 $("#mCsv").onclick = () => {
   const q = s => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"';
   const rows = [["Rue","Numéro","Statut","Montant","Calendriers","Paiement","Note","Dernier passage","Nb passages"]];
