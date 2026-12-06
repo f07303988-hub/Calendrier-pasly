@@ -135,6 +135,13 @@ input,textarea,select{font:inherit;font-size:16px}
 .sum div{background:#f4f6f8;border-radius:10px;padding:10px}
 .sum b{display:block;font-size:18px}
 .sum small{color:var(--mut);font-size:12px}
+.bil{display:grid;grid-template-columns:1fr 92px 70px;gap:6px 8px;align-items:center;font-size:15px;margin-top:6px}
+.bil input{padding:9px;text-align:center}
+.bil .m{text-align:right;color:var(--mut)}
+.cres{margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;font-size:15px}
+.cres.ok{background:#e8f5e9;color:var(--ok)}
+.cres.ko{background:#fdecea;color:var(--ko)}
+.cres.na{background:#eef1f4;color:var(--mut);font-weight:500}
 
 /* Secteur */
 .srow{display:flex;align-items:center;gap:12px;width:100%;padding:12px 2px;border-bottom:1px solid var(--line);text-align:left}
@@ -303,6 +310,7 @@ input,textarea,select{font:inherit;font-size:16px}
     <button data-t="bilan" class="on">Bilan</button>
     <button data-t="repasser">À repasser</button>
     <button data-t="vendu">Ventes</button>
+    <button data-t="caisse">Caisse</button>
     <button data-t="rues">Par rue</button>
   </div>
   <div id="lBody"></div>
@@ -364,7 +372,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-06-audit";
+const APP_VERSION = "2026-12-06-caisse";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -666,6 +674,7 @@ function renderList(){
     $("#lPrint").onclick = printRecap;
     return;
   }
+  if(curTab === "caisse"){ renderCaisse(B); return; }
   let html = "";
   if(curTab === "repasser"){
     const l = live.filter(a => statusOf(a.id) === "repasser").sort(numSort);
@@ -684,6 +693,76 @@ function renderList(){
   B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
   B.querySelectorAll("[data-rue]").forEach(b => b.onclick = () => { const pts = live.filter(a => a.rue === b.dataset.rue).map(a => [a.lat, a.lon]); closeSheets(); if(pts.length) map.fitBounds(pts, {padding:[60,60], maxZoom:19}); });
 }
+/* ---------- Caisse (à remettre en fin de campagne) ---------- */
+const BILLETS = [["b50", 50, "Billets de 50 €"], ["b20", 20, "Billets de 20 €"], ["b10", 10, "Billets de 10 €"], ["b5", 5, "Billets de 5 €"], ["p2", 2, "Pièces de 2 €"], ["p1", 1, "Pièces de 1 €"]];
+// toutes les ventes du téléphone (même hors secteur) : c'est l'argent réellement encaissé
+function caisse(){
+  const c = {especes:0, cheque:0, cb:0, nEsp:0, nChq:0, nCb:0, cheques:[], autres:[]};
+  addrs.forEach(a => {
+    const v = visits[a.id]; if(!v || v.status !== "vendu") return;
+    const m = +v.montant || 0, md = v.mode || "especes";
+    if(md === "cheque"){ c.cheque += m; c.nChq++; c.cheques.push(a); }
+    else if(md === "cb"){ c.cb += m; c.nCb++; c.autres.push(a); }
+    else { c.especes += m; c.nEsp++; }
+  });
+  const srt = (x, y) => visits[x.id].t - visits[y.id].t;
+  c.cheques.sort(srt); c.autres.sort(srt);
+  return c;
+}
+function caisseCompte(){
+  const b = cfg.billet || {};
+  let tot = BILLETS.reduce((t, [k, v]) => t + (parseInt(b[k], 10) || 0) * v, 0);
+  tot += parseFloat(String(b.pieces || "").replace(",", ".")) || 0;
+  const filled = BILLETS.some(([k]) => b[k] !== undefined && b[k] !== "") || (b.pieces !== undefined && b.pieces !== "");
+  return {tot: Math.round(tot * 100) / 100, filled, nChq: b.nChq};
+}
+function renderCaisseRes(){
+  const c = caisse(), k = caisseCompte(), R = $("#cRes"); if(!R) return;
+  let h = "";
+  if(!k.filled) h += `<div class="cres na">Compte tes espèces ci-dessus pour vérifier ta caisse.</div>`;
+  else {
+    const d = Math.round((k.tot - c.especes) * 100) / 100;
+    h += d === 0 ? `<div class="cres ok">✅ Espèces justes : ${eur(k.tot)}</div>` : `<div class="cres ko">⚠️ Espèces comptées ${eur(k.tot)} pour ${eur(c.especes)} attendus : ${d > 0 ? "+" : "−"}${eur(Math.abs(d))}</div>`;
+  }
+  if(k.nChq !== undefined && k.nChq !== ""){
+    const n = parseInt(k.nChq, 10) || 0;
+    h += n === c.nChq ? `<div class="cres ok">✅ ${n} chèque${n>1?"s":""} : le compte est bon</div>` : `<div class="cres ko">⚠️ ${n} chèque${n>1?"s":""} en main pour ${c.nChq} noté${c.nChq>1?"s":""} dans l'appli</div>`;
+  }
+  R.innerHTML = h;
+  $("#cTot").textContent = eur(k.tot);
+}
+function renderCaisse(B){
+  const c = caisse(), b = cfg.billet || {};
+  const line = (a, extra) => { const v = visits[a.id]; return itemHtml(a, eur(v.montant), fmtDate(v.t) + (v.calNum ? " · n° cal. " + v.calNum : "") + (extra || "")); };
+  B.innerHTML = `<div class="sum">
+      <div><b>${eur(c.especes + c.cheque + c.cb)}</b><small>Total à remettre</small></div>
+      <div><b>${eur(c.especes)}</b><small>💶 Espèces (${c.nEsp} vente${c.nEsp>1?"s":""})</small></div>
+      <div><b>${eur(c.cheque)}</b><small>🧾 ${c.nChq} chèque${c.nChq>1?"s":""}</small></div>
+      <div><b>${eur(c.cb)}</b><small>💳 Autre (${c.nCb})</small></div>
+    </div>
+    <div class="lbl">Compter mes espèces</div>
+    <div class="bil">
+      ${BILLETS.map(([k, v, t]) => `<span>${t}</span><input class="inp" data-b="${k}" inputmode="numeric" placeholder="0" value="${esc(b[k] || "")}"><span class="m" id="cm_${k}">${eur((parseInt(b[k], 10) || 0) * v)}</span>`).join("")}
+      <span>Petite monnaie (€)</span><input class="inp" data-b="pieces" inputmode="decimal" placeholder="0" value="${esc(b.pieces || "")}"><span class="m"></span>
+      <span><b>Espèces comptées</b></span><span></span><b class="m" id="cTot" style="color:var(--ink)"></b>
+      <span>Chèques en main</span><input class="inp" data-b="nChq" inputmode="numeric" placeholder="nb" value="${esc(b.nChq || "")}"><span class="m"></span>
+    </div>
+    <div id="cRes"></div>
+    <button class="btn ghost w" id="cClear" style="margin-top:8px">Effacer le comptage</button>
+    <div class="lbl">Chèques (${c.nChq})</div>
+    ${c.cheques.length ? c.cheques.map(a => line(a)).join("") : `<div class="empty" style="padding:12px 0">Aucun chèque</div>`}
+    ${c.autres.length ? `<div class="lbl">Autres paiements (${c.nCb})</div>` + c.autres.map(a => line(a)).join("") : ""}
+    <p class="sub" style="margin-top:10px">La caisse compte toutes les ventes enregistrées sur ce téléphone, y compris hors secteur.</p>`;
+  B.querySelectorAll("[data-b]").forEach(i => i.oninput = () => {
+    cfg.billet = cfg.billet || {}; cfg.billet[i.dataset.b] = i.value.trim(); save(K.cfg, cfg);
+    const bb = BILLETS.find(x => x[0] === i.dataset.b); if(bb) $("#cm_" + bb[0]).textContent = eur((parseInt(i.value, 10) || 0) * bb[1]);
+    renderCaisseRes();
+  });
+  $("#cClear").onclick = () => { cfg.billet = {}; save(K.cfg, cfg); renderCaisse(B); };
+  B.querySelectorAll("[data-id]").forEach(x => x.onclick = () => { const a = addrs.find(y => y.id === x.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
+  renderCaisseRes();
+}
+
 $("#bList").onclick = () => { renderList(); showSheet("#sList"); };
 $("#bMenu").onclick = () => { $("#mHiddenT").textContent = cfg.showHidden ? "Cacher les adresses masquées" : "Afficher les adresses masquées"; showSheet("#sMenu"); };
 
@@ -1120,6 +1199,11 @@ function recapPdf(){
   pdfTable(d, "Détail des ventes et calendriers offerts (" + ventes.length + ")", [{t:"Rue", w:W-40-36-62-60-82-62}, {t:"N°", w:40}, {t:"Cal.", w:36, a:"r"}, {t:"N° cal.", w:62}, {t:"Paiement", w:60}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
     ventes.map(a => { const v = visits[a.id], o = v.status === "offert"; return [a.rue, a.num, v.nb || 1, v.calNum || "", o ? "Offert" : MODES[v.mode || "especes"], fmtDate(v.t), o ? "Offert" : eur(v.montant)]; }),
     ["Total", "", s.cal + s.calOff, "", "", "", eur(s.total)]);
+
+  const cs = caisse();
+  pdfTable(d, "Caisse à remettre — chèques (" + cs.nChq + ")", [{t:"Rue", w:W-40-62-82-62}, {t:"N°", w:40}, {t:"N° cal.", w:62}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
+    cs.cheques.map(a => { const v = visits[a.id]; return [a.rue, a.num, v.calNum || "", fmtDate(v.t), eur(v.montant)]; }),
+    ["Espèces " + eur(cs.especes) + " · Chèques " + eur(cs.cheque) + (cs.cb ? " · Autre " + eur(cs.cb) : ""), "", "", "Total", eur(cs.especes + cs.cheque + cs.cb)]);
 
   const rep = live.filter(a => statusOf(a.id) === "repasser");
   pdfTable(d, "Maisons à repasser (" + rep.length + ")", [{t:"Rue", w:W-40-160-52-82}, {t:"N°", w:40}, {t:"Note", w:160}, {t:"Passages", w:52, a:"r"}, {t:"Dernier passage", w:82}],
