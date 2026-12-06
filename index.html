@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Calendriers">
 <meta name="theme-color" content="#1f3b57">
 <title>Calendriers Pasly</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" onerror="this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'">
 <style>
 :root{
   --bg:#f4f6f8;--card:#fff;--ink:#1b2430;--mut:#6b7684;--line:#e3e7ec;
@@ -183,29 +183,6 @@ input,textarea,select{font:inherit;font-size:16px}
 .snap small{color:var(--mut);display:block;font-size:12px}
 .snap .btn{padding:9px 12px;font-size:13px}
 
-/* Impression */
-#print{display:none}
-@media print{
-  @page{size:A4;margin:14mm}
-  html,body{height:auto;overflow:visible;background:#fff}
-  body>*:not(#print){display:none!important}
-  #print{display:block;color:#000;font-size:11pt}
-  #print h1{font-size:18pt;margin:0 0 2mm}
-  #print h2{font-size:13pt;margin:7mm 0 2mm;border-bottom:1.5px solid #000;padding-bottom:1mm}
-  #print .meta{color:#444;font-size:10pt;margin-bottom:4mm}
-  #print .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm}
-  #print .kpi div{border:1px solid #999;border-radius:2mm;padding:2.5mm}
-  #print .kpi b{display:block;font-size:14pt}
-  #print .kpi small{font-size:9pt;color:#444}
-  #print table{width:100%;border-collapse:collapse;font-size:9.5pt}
-  #print th,#print td{border:1px solid #bbb;padding:1.4mm 2mm;text-align:left;vertical-align:top}
-  #print th{background:#eee}
-  #print td.n,#print th.n{text-align:right;white-space:nowrap}
-  #print tr{page-break-inside:avoid}
-  #print tfoot td{font-weight:700;background:#f4f4f4}
-  #print .sign{margin-top:10mm;display:grid;grid-template-columns:1fr 1fr;gap:10mm;font-size:10pt}
-  #print .sign div{border-top:1px solid #000;padding-top:2mm;height:20mm}
-}
 </style>
 </head>
 <body>
@@ -277,7 +254,7 @@ input,textarea,select{font:inherit;font-size:16px}
   </div>
   <div class="grid" id="amts" style="margin-top:8px"></div>
   <div class="rowf" style="margin-top:8px">
-    <input class="inp" id="amtOther" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Autre montant (€)">
+    <input class="inp" id="amtOther" inputmode="decimal" autocomplete="off" placeholder="Autre montant (€)">
     <button class="btn ok" id="amtOk">Valider</button>
     <button class="btn off" id="bOff">🎁 Offert</button>
   </div>
@@ -312,7 +289,6 @@ input,textarea,select{font:inherit;font-size:16px}
     <button class="btn pri" id="vMic">🎤</button>
   </div>
   <div class="vres" id="vRes"></div>
-  <div class="grid" id="vAmts" style="margin-top:8px"></div>
   <button class="btn ghost w" id="vAdd" style="margin-top:10px;display:none">➕ Ajouter ce numéro sur la carte</button>
   <div class="big2">
     <button class="btn ghost" id="vCancel">Annuler</button>
@@ -380,14 +356,15 @@ input,textarea,select{font:inherit;font-size:16px}
 <input type="file" id="fImport" accept=".csv,text/csv" hidden>
 
 <div id="loader"><div class="sp"></div><div id="loadTxt">Chargement des adresses de Pasly…</div></div>
-<div id="print"></div>
 <div id="toast"></div>
 <div id="modal"><div class="box"><h3 id="mdT"></h3><p id="mdP"></p><div class="fields" id="mdF"></div><div class="acts" id="mdA"></div></div></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>window.L || document.write('<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"><\/script>');</script>
+<script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-06-offert";
+const APP_VERSION = "2026-12-06-audit";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -585,7 +562,7 @@ function setMode(m){ curMode = m; cfg.mode = m; save(K.cfg, cfg); $$("#mode butt
 $$("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
 $("#nbM").onclick = () => { nb = Math.max(1, nb-1); $("#nb").textContent = nb; renderAmts(); hvRefresh(); };
 $("#nbP").onclick = () => { nb = Math.min(20, nb+1); $("#nb").textContent = nb; renderAmts(); hvRefresh(); };
-$$("#qn button").forEach(b => b.onclick = () => { $("#note").value = b.textContent; if(vMode && hvStatus !== "vendu" && hvStatus !== "refus") hvStatus = "repasser"; hvRefresh(); });
+$$("#qn button").forEach(b => b.onclick = () => { $("#note").value = b.textContent; if(vMode && !hvStatus) hvStatus = "repasser"; hvRefresh(); });
 $("#note").oninput = () => hvRefresh();
 $("#calNum").oninput = () => hvRefresh();
 $("#amtOther").oninput = () => { if(vMode){ if(hvAmt() > 0) hvStatus = "vendu"; renderAmts(); hvRefresh(); } };
@@ -634,9 +611,10 @@ function setVendu(m, st){
   let dupMsg = "";
   if(calNum){ const mine = calTokens(calNum); for(const k in visits){ if(k === selId) continue; const v = visits[k]; if((v.status !== "vendu" && v.status !== "offert") || !v.calNum) continue; const hit = calTokens(v.calNum).find(x => mine.includes(x)); if(hit){ const o = addrs.find(x => x.id === k); dupMsg = "⚠️ N° " + hit + " déjà noté" + (o ? " au " + o.num + " " + o.rue : ""); break; } } }
   record(st, off ? {montant: 0, nb, calNum} : {montant: Math.round(m*100)/100, nb, mode: curMode, calNum}, (off ? "🎁 " : "✅ ") + (a ? a.num + " " + a.rue + " : " : "") + (off ? nb + " calendrier" + (nb > 1 ? "s" : "") + " offert" + (nb > 1 ? "s" : "") : eur(m) + " " + MODES[curMode].toLowerCase()) + (calNum ? " · n° " + calNum : "") + (cfg.stock ? " · reste " + rest + " cal." : ""));
-  if(dupMsg){ setTimeout(() => toast(dupMsg), 400); return; }
-  if(cfg.stock && rest <= 0) setTimeout(() => toast(rest === 0 ? "🎉 Tous les calendriers sont partis !" : "⚠️ Stock dépassé de " + (-rest) + " calendrier" + (rest < -1 ? "s" : "")), 1200);
-  else if(cfg.stock && rest <= 5) setTimeout(() => toast("📅 Plus que " + rest + " calendrier" + (rest > 1 ? "s" : "")), 1200);
+  if(dupMsg) setTimeout(() => toast(dupMsg), 400);
+  const dl = dupMsg ? 2800 : 1200;
+  if(cfg.stock && rest <= 0) setTimeout(() => toast(rest === 0 ? "🎉 Tous les calendriers sont partis !" : "⚠️ Stock dépassé de " + (-rest) + " calendrier" + (rest < -1 ? "s" : "")), dl);
+  else if(cfg.stock && rest <= 5) setTimeout(() => toast("📅 Plus que " + rest + " calendrier" + (rest > 1 ? "s" : "")), dl);
 }
 $("#bOff").onclick = () => vMode ? hvSet("offert") : setVendu(0, "offert");
 $("#amtOk").onclick = () => setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
@@ -720,7 +698,7 @@ $("#bLoc").onclick = () => {
     if(!meMk){ meCircle = L.circle(ll, {radius:p.coords.accuracy, color:"#1a73e8", weight:1, fillOpacity:.1}).addTo(map); meMk = L.circleMarker(ll, {radius:8, color:"#fff", weight:3, fillColor:"#1a73e8", fillOpacity:1}).addTo(map); }
     else { meMk.setLatLng(ll); meCircle.setLatLng(ll).setRadius(p.coords.accuracy); }
     if(firstFix){ map.setView(ll, Math.max(map.getZoom(), 18)); firstFix = false; }
-  }, e => { toast("Position refusée ou indisponible"); $("#bLoc").classList.remove("on"); watchId = null; }, {enableHighAccuracy:true, maximumAge:5000});
+  }, e => { toast("Position refusée ou indisponible"); $("#bLoc").classList.remove("on"); if(watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; }, {enableHighAccuracy:true, maximumAge:5000});
 };
 
 /* ---------- Ajout manuel d'un numéro ---------- */
@@ -853,10 +831,10 @@ function parseVoice(raw){
   // statut
   let sm;
   if((sm = rest.match(RX_REFUS))) p.status = "refus";
-  else if((sm = rest.match(RX_OFF))) p.status = "offert";
+  else if((sm = rest.match(RX_OFF)) && !(p.montant > 0 && /^donn/.test(sm[1]))) p.status = "offert";
   else if((sm = rest.match(RX_VAC))) p.status = "vacant";
   else if((sm = rest.match(RX_REP))) p.status = "repasser";
-  else if((sm = rest.match(RX_VENDU)) || p.montant > 0) p.status = "vendu";
+  else if((sm = rest.match(RX_VENDU)) || p.montant > 0){ p.status = "vendu"; sm = sm || null; }
   if(p.status !== "vendu" && p.status !== "offert"){
     let note = rest;
     if(sm && !/absent|personne|pas l/.test(sm[1] || "")) note = note.replace(sm[0], " ");
@@ -873,7 +851,7 @@ let rec = null, listening = false, vParsed = null, vBase = "", vRetry = 0;
 function vInfo(msg, info){ const L = $("#vListen"); L.textContent = msg || ""; L.classList.toggle("show", !!msg); L.classList.toggle("info", !!info); $("#hvL").textContent = msg || ""; }
 function renderVoice(){
   const p = vParsed, R = $("#vRes");
-  $("#vAmts").innerHTML = ""; $("#vAdd").style.display = "none";
+  $("#vAdd").style.display = "none";
   if(!p || !p.text){ R.innerHTML = ""; $("#vOk").disabled = true; return; }
   let h = "";
   if(p.addr){
@@ -1161,15 +1139,16 @@ async function printRecap(){
 $("#mPrint").onclick = printRecap;
 
 $("#mCsv").onclick = () => {
-  const q = s => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"';
+  const q = s => { s = String(s == null ? "" : s); if(/^[=+\-@]/.test(s) && !/^-?\d/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const n2 = x => String(Math.round((+x || 0) * 100) / 100).replace(".", ",");
   const rows = [["Rue","Numéro","Statut","Montant","Calendriers","N° calendrier","Paiement","Note","Dernier passage","Nb passages"]];
   addrs.filter(a => !a.hidden && inSect(a)).sort(numSort).forEach(a => {
     const v = visits[a.id], st = v ? v.status : "todo";
     const vo = st === "vendu" || st === "offert";
-    rows.push([a.rue, a.num, LIB[st], st === "vendu" ? String(v.montant).replace(".", ",") : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0]);
+    rows.push([a.rue, a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0]);
   });
   const s = stats();
-  rows.push([], ["TOTAL", "", "", String(s.total).replace(".", ","), s.cal], ["Espèces", "", "", String(s.modes.especes).replace(".", ",")], ["Chèques", "", "", String(s.modes.cheque).replace(".", ",")], ["Autre", "", "", String(s.modes.cb).replace(".", ",")], ["Calendriers offerts", "", "", "", s.calOff], ["Moyenne par calendrier vendu", "", "", s.cal ? String(Math.round(s.total / s.cal * 100) / 100).replace(".", ",") : ""]);
+  rows.push([], ["TOTAL", "", "", n2(s.total), s.cal], ["Espèces", "", "", n2(s.modes.especes)], ["Chèques", "", "", n2(s.modes.cheque)], ["Autre", "", "", n2(s.modes.cb)], ["Calendriers offerts", "", "", "", s.calOff], ["Moyenne par calendrier vendu", "", "", s.cal ? n2(s.total / s.cal) : ""]);
   shareOrDownload("calendriers-pasly-" + stamp() + ".csv", "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "text/csv");
   closeSheets();
 };
@@ -1288,7 +1267,8 @@ function mergeAddresses(list){
     next.push(n);
   });
   const keys = new Set(next.map(keyOf));
-  addrs.filter(a => a.manual && !keys.has(keyOf(a))).forEach(a => next.push(a));
+  // maisons ajoutées à la main, et adresses déjà visitées qui ont disparu de la base officielle : on les garde
+  addrs.filter(a => (a.manual || visits[a.id]) && !seen.has(a.id) && !keys.has(keyOf(a))).forEach(a => next.push(a));
   addrs = next; save(K.addr, addrs); save(K.visits, visits);
   drawAll(); updateStats();
 }
