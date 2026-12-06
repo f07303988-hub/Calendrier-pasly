@@ -226,6 +226,7 @@ input,textarea,select{font:inherit;font-size:16px}
   </div>
   <div id="prog"><i></i></div>
   <div class="warn" id="wBackup"><span id="wBackupT"></span><button id="wBackupB">💾 Sauvegarder</button></div>
+  <div class="warn" id="wUpd"><span>🆕 Une nouvelle version de l'appli est disponible.</span><button id="wUpdB">🔄 Mettre à jour</button></div>
   <div class="warn" id="wHome"><span>⚠️ Ouvre l'appli depuis son icône sur l'écran d'accueil (Partager › « Sur l'écran d'accueil ») : dans Safari, iOS peut effacer les données au bout de 7 jours sans visite.</span><button class="x" id="wHomeX">✕</button></div>
 </div>
 <div id="undo"><span id="undoT"></span><button id="undoB">↶ Annuler</button><i id="undoP"></i></div>
@@ -383,6 +384,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 "use strict";
+const APP_VERSION = "2026-12-06-vacant";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -1361,6 +1363,21 @@ function checkBackup(){
 })();
 // demande au navigateur de ne pas effacer les données
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
+
+/* ---------- Mise à jour de l'appli ---------- */
+// l'iPhone garde parfois l'ancienne page en mémoire : on vérifie la version en ligne
+let updTo = null;
+async function checkUpdate(){
+  try{
+    const r = await fetch(location.pathname + "?nocache=" + Date.now(), {cache:"no-store"});
+    if(!r.ok) return;
+    const m = (await r.text()).match(/APP_VERSION = "([^"]+)"/);
+    if(m && m[1] !== APP_VERSION){ updTo = m[1]; $("#wUpd").classList.add("show"); }
+  }catch(e){}
+}
+$("#wUpdB").onclick = () => { autoSnap("Avant mise à jour de l'appli", true); location.replace(location.pathname + "?v=" + encodeURIComponent(updTo || Date.now())); };
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible") checkUpdate(); });
+setTimeout(checkUpdate, 3000);
 
 /* ---------- Démarrage ---------- */
 checkBackup();
