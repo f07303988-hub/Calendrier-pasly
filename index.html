@@ -59,6 +59,7 @@ input,textarea,select{font:inherit;font-size:16px}
 #addBanner #addHere{margin:8px 14px 0 0;margin-left:0;font-weight:700}
 #bList{bottom:calc(var(--safe-b) + 80px)}
 #bMenu{bottom:calc(var(--safe-b) + 20px)}
+#bNext{bottom:calc(var(--safe-b) + 320px);background:var(--pri);color:#fff;font-size:20px}
 #bMic{bottom:calc(var(--safe-b) + 260px);background:var(--ko);color:#fff;font-size:22px}
 /* Saisie vocale */
 .vlisten{display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fdecea;color:var(--ko);font-weight:700;font-size:14px}
@@ -224,6 +225,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <button class="fab" id="bMenu" title="Menu">☰</button>
 <button class="fab" id="bAdd" title="Ajouter un numéro">➕</button>
 <button class="fab" id="bMic" title="Saisie vocale">🎤</button>
+<button class="fab" id="bNext" title="Maison suivante la plus proche">⏭</button>
 <div id="addBanner"><span id="addTxt">Touche la carte à l'emplacement de la maison.</span><br><button id="addHere">📍 À ma position</button><button id="addCancel">Annuler</button></div>
 
 <div class="back" id="back"></div>
@@ -330,6 +332,7 @@ input,textarea,select{font:inherit;font-size:16px}
   <button class="mi" id="mSave"><span>💾</span>Sauvegarder (fichier de secours)</button>
   <button class="mi" id="mRestore"><span>📂</span>Restaurer un fichier de sauvegarde</button>
   <button class="mi" id="mAuto"><span>🕘</span>Sauvegardes automatiques du téléphone</button>
+  <button class="mi" id="mOffline"><span>📶</span>Carte hors connexion (télécharger mon secteur)</button>
   <button class="mi" id="mReload"><span>🔄</span>Recharger les adresses de Pasly</button>
   <button class="mi" id="mImport"><span>📥</span>Importer un fichier d'adresses (CSV BAL)</button>
   <button class="mi danger" id="mNew"><span>🗑</span>Nouvelle campagne (tout effacer)</button>
@@ -372,7 +375,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-06-caisse";
+const APP_VERSION = "2026-12-06-horsligne";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -393,7 +396,7 @@ function fmtDate(t){ const d = new Date(t); return d.toLocaleDateString("fr-FR",
 let addrs = load(K.addr, []);
 let visits = load(K.visits, {});
 let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true, changes:0, lastBackup:0, stock:110}, load(K.cfg, {}));
-let vMode = false, vGoing = false, hvStatus = "";
+let vMode = false, vGoing = false, hvStatus = "", lastDone = null;
 function sectActive(){ return cfg.useSect && cfg.secteur && cfg.secteur.length > 0; }
 function inSect(a){ return !sectActive() || cfg.secteur.includes(a.rue); }
 
@@ -602,7 +605,7 @@ function record(status, extra, msg){
   const hist = (old.hist || []).concat([{t: Date.now(), s: status, m: extra && extra.montant || 0, c: extra && extra.calNum || ""}]);
   visits[selId] = Object.assign({status, note: $("#note").value.trim(), t: Date.now(), hist}, extra || {});
   save(K.visits, visits);
-  const id = selId; closeSheets(); refreshMarker(id); updateStats();
+  const id = selId; lastDone = id; closeSheets(); refreshMarker(id); updateStats();
   if(navigator.vibrate) navigator.vibrate(30);
   afterChange(u, msg);
 }
@@ -1458,6 +1461,79 @@ async function checkUpdate(){
 $("#wUpdB").onclick = () => { autoSnap("Avant mise à jour de l'appli", true); location.replace(location.pathname + "?v=" + encodeURIComponent(updTo || Date.now())); };
 document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible") checkUpdate(); });
 setTimeout(checkUpdate, 3000);
+
+/* ---------- Maison suivante la plus proche ---------- */
+let nextHint = false;
+$("#bNext").onclick = () => {
+  closeSheets(); setAddMode(false);
+  // point de départ : ma position GPS, sinon la dernière maison notée, sinon le centre de la carte
+  let from = null, fromRue = null, why = "";
+  if(meMk){ from = meMk.getLatLng(); why = "de toi"; }
+  else {
+    const last = lastDone && addrs.find(a => a.id === lastDone);
+    if(last){ from = [last.lat, last.lon]; fromRue = last.rue; why = "de la dernière maison notée"; }
+    else { from = map.getCenter(); why = "du centre de la carte"; }
+  }
+  const pool = addrs.filter(a => !a.hidden && inSect(a) && a.id !== lastDone);
+  let cands = pool.filter(a => statusOf(a.id) === "todo"), kind = "à faire";
+  if(!cands.length){ cands = pool.filter(a => statusOf(a.id) === "repasser"); kind = "à repasser"; }
+  if(!cands.length){ toast("🎉 Plus aucune maison à faire ni à repasser"); return; }
+  let best = null, bd = Infinity;
+  cands.forEach(a => { let d = map.distance(from, [a.lat, a.lon]); if(fromRue && a.rue === fromRue) d *= 0.7; if(d < bd){ bd = d; best = a; } });
+  // la maison choisie doit être visible sur la carte
+  if(cfg.filtre !== "tous" && cfg.filtre !== statusOf(best.id)){ cfg.filtre = "tous"; save(K.cfg, cfg); updateStats(); drawAll(); }
+  map.setView([best.lat, best.lon], Math.max(map.getZoom(), 18));
+  setTimeout(() => openHouse(best.id), 300);
+  if(!meMk && !nextHint){ nextHint = true; setTimeout(() => toast("Astuce : active 📍 pour aller à la maison la plus proche de toi"), 900); }
+  else toast("⏭ " + best.num + " " + best.rue + " (" + kind + ", " + Math.round(bd) + " m " + why + ")");
+};
+
+/* ---------- Hors connexion ---------- */
+const TILE_CACHE = "cal-tiles-v1";
+if("serviceWorker" in navigator){ window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); }); }
+window.addEventListener("offline", () => toast("📶 Hors connexion : tes saisies restent enregistrées sur le téléphone"));
+window.addEventListener("online", () => toast("📶 Connexion retrouvée"));
+function tilesFor(){
+  const pts = addrs.filter(a => !a.hidden && inSect(a));
+  if(!pts.length) return null;
+  let s = 90, n = -90, w = 180, e = -180;
+  pts.forEach(a => { s = Math.min(s, a.lat); n = Math.max(n, a.lat); w = Math.min(w, a.lon); e = Math.max(e, a.lon); });
+  const pad = 0.0015; s -= pad; n += pad; w -= pad * 1.5; e += pad * 1.5;
+  const tx = (lon, z) => Math.floor((lon + 180) / 360 * Math.pow(2, z));
+  const ty = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z)); };
+  const list = [];
+  for(let z = 14; z <= 19; z++){
+    const lvl = [];
+    for(let x = tx(w, z); x <= tx(e, z); x++) for(let y = ty(n, z); y <= ty(s, z); y++) lvl.push(`https://a.tile.openstreetmap.fr/osmfr/${z}/${x}/${y}.png`);
+    if(z === 19 && list.length + lvl.length > 2500) break; // secteur très grand : on s'arrête au zoom 18
+    list.push(...lvl);
+  }
+  return list;
+}
+$("#mOffline").onclick = async () => {
+  closeSheets();
+  if(!("caches" in window) || !("serviceWorker" in navigator)){ toast("Ce téléphone ne permet pas la carte hors connexion"); return; }
+  if(!navigator.onLine){ toast("Il faut du réseau pour télécharger la carte"); return; }
+  const list = tilesFor(); if(!list){ toast("Aucune adresse à couvrir"); return; }
+  const c = await caches.open(TILE_CACHE);
+  const todo = [];
+  for(const u of list) if(!(await c.match(u))) todo.push(u);
+  if(!todo.length){ toast("✅ La carte de ton secteur est déjà disponible hors connexion"); return; }
+  const r = await modal({title:"Carte hors connexion", text:"Télécharger la carte de " + (sectActive() ? "ton secteur" : "toute la commune") + " : " + todo.length + " morceaux de carte, environ " + Math.max(1, Math.round(todo.length * 18 / 1024)) + " Mo. À faire en Wi-Fi de préférence. Les maisons, la saisie et la dictée au clavier marchent déjà sans réseau.", ok:"Télécharger"});
+  if(!r) return;
+  $("#loader").style.display = "flex";
+  let done = 0, fail = 0, i = 0;
+  const worker = async () => {
+    while(i < todo.length){
+      const u = todo[i++];
+      try{ const res = await fetch(u, {mode:"no-cors"}); await c.put(u, res); }catch(e){ fail++; }
+      done++; $("#loadTxt").textContent = "Carte hors connexion : " + done + " / " + todo.length;
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  $("#loader").style.display = "none";
+  toast(fail ? "⚠️ Carte téléchargée sauf " + fail + " morceaux (réessaie plus tard)" : "✅ Carte de ton secteur disponible hors connexion");
+};
 
 /* ---------- Démarrage ---------- */
 checkBackup();
