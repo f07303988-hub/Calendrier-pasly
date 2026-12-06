@@ -474,7 +474,7 @@ function stats(){
     s.tous++;
     const v = visits[a.id], st = v ? v.status : "todo";
     s[st]++;
-    if(st === "vendu"){ s.total += +v.montant || 0; s.cal += +v.nb || 0; s.modes[v.mode || "especes"] += +v.montant || 0; }
+    if(st === "vendu"){ s.total += +v.montant || 0; s.cal += +v.nb || 1; s.modes[v.mode || "especes"] += +v.montant || 0; }
   });
   return s;
 }
@@ -662,6 +662,7 @@ function renderList(){
       <div><b>${eur(s.modes.especes)}</b><small>Espèces</small></div>
       <div><b>${eur(s.modes.cheque)}</b><small>Chèques</small></div>
       <div><b>${s.vendu ? eur(s.total/s.vendu) : "—"}</b><small>Moyenne par vente</small></div>
+      <div><b>${s.cal ? eur(s.total/s.cal) : "—"}</b><small>Moyenne par calendrier (${s.cal} vendu${s.cal>1?"s":""})</small></div>
       <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
       <div><b>${s.repasser}</b><small>À repasser</small></div>
       <div><b>${s.todo}</b><small>Pas encore faites</small></div>
@@ -1092,7 +1093,7 @@ function recapPdf(){
   d.y += 8;
   const kpi = [
     [eur(s.total), "Total encaissé"], [eur(s.modes.especes), "Espèces"], [eur(s.modes.cheque), "Chèques"], [eur(s.modes.cb), "Autre"],
-    [calSold() + " / " + cfg.stock, "Calendriers vendus (reste " + (cfg.stock - calSold()) + ")"], [String(s.vendu), "Ventes"], [s.vendu ? eur(s.total / s.vendu) : "—", "Moyenne par vente"], [String(s.tous), "Adresses"],
+    [calSold() + " / " + cfg.stock, "Calendriers vendus (reste " + (cfg.stock - calSold()) + ")"], [String(s.vendu), "Ventes"], [s.vendu ? eur(s.total / s.vendu) : "—", "Moyenne par vente"], [s.cal ? eur(s.total / s.cal) : "—", "Moyenne par calendrier"],
     [String(s.repasser), "À repasser"], [String(s.refus), "Refus"], [String(s.todo), "Non visitées"], [(s.tous ? Math.round(100 * (s.vendu + s.refus) / s.tous) : 0) + " %", "Avancement"]
   ];
   const gw = (d.W - 3*8) / 4, gh = 38;
@@ -1102,7 +1103,7 @@ function recapPdf(){
     d.text(cx + 7, cy + 17, k[0], 13, true);
     d.text(cx + 7, cy + 30, pdfFit(k[1], 8, false, gw - 12), 8, false, "left", .35);
   });
-  d.y += 3 * (gh + 8) + 4;
+  d.y += Math.ceil(kpi.length / 4) * (gh + 8) + 4;
 
   const rues = {};
   live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, vendu:0, repasser:0, refus:0, todo:0, cal:0, eur:0}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
@@ -1141,7 +1142,7 @@ $("#mCsv").onclick = () => {
     rows.push([a.rue, a.num, LIB[st], st === "vendu" ? String(v.montant).replace(".", ",") : "", st === "vendu" ? v.nb || 1 : "", st === "vendu" ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0]);
   });
   const s = stats();
-  rows.push([], ["TOTAL", "", "", String(s.total).replace(".", ","), s.cal], ["Espèces", "", "", String(s.modes.especes).replace(".", ",")], ["Chèques", "", "", String(s.modes.cheque).replace(".", ",")], ["Autre", "", "", String(s.modes.cb).replace(".", ",")]);
+  rows.push([], ["TOTAL", "", "", String(s.total).replace(".", ","), s.cal], ["Espèces", "", "", String(s.modes.especes).replace(".", ",")], ["Chèques", "", "", String(s.modes.cheque).replace(".", ",")], ["Autre", "", "", String(s.modes.cb).replace(".", ",")], ["Moyenne par calendrier", "", "", s.cal ? String(Math.round(s.total / s.cal * 100) / 100).replace(".", ",") : ""]);
   shareOrDownload("calendriers-pasly-" + stamp() + ".csv", "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "text/csv");
   closeSheets();
 };
