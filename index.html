@@ -284,6 +284,7 @@ input,textarea,select{font:inherit;font-size:16px}
   </div>
   <div class="vres" id="vRes"></div>
   <div class="grid" id="vAmts" style="margin-top:8px"></div>
+  <div class="big2" id="vSt" style="display:none;margin-top:8px"><button class="btn rep" id="vRep">🔁 À repasser</button><button class="btn ko" id="vKo">✖ Refus</button></div>
   <button class="btn ghost w" id="vAdd" style="margin-top:10px;display:none">➕ Ajouter ce numéro sur la carte</button>
   <div class="big2">
     <button class="btn ghost" id="vCancel">Annuler</button>
@@ -804,11 +805,11 @@ function voiceRank(p){ return (p.addr ? 100 : 0) + (p.rue ? 30 : 0) + (p.num ? 1
 /* VOICE-PARSER-END */
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, vParsed = null;
+let rec = null, listening = false, vParsed = null, vBase = "", vRetry = 0;
 function vInfo(msg, info){ const L = $("#vListen"); L.textContent = msg || ""; L.classList.toggle("show", !!msg); L.classList.toggle("info", !!info); }
 function renderVoice(){
   const p = vParsed, R = $("#vRes");
-  $("#vAmts").innerHTML = ""; $("#vAdd").style.display = "none";
+  $("#vAmts").innerHTML = ""; $("#vAdd").style.display = "none"; $("#vSt").style.display = "none";
   if(!p || !p.text){ R.innerHTML = ""; $("#vOk").disabled = true; return; }
   let h = "";
   if(p.addr){
@@ -829,49 +830,60 @@ function renderVoice(){
     if(p.status === "vendu") d += p.montant ? `<b>${eur(p.montant)}</b> · ${MODES[p.mode]} · ${p.nb} cal.` : `<span class="bad">Montant ? Touche-le ci-dessous</span>`;
     if(p.note) d += ` · <i>${esc(p.note)}</i>`;
     h += `<div>${d}</div>`;
-  } else h += `<div class="bad">⚠️ Résultat non compris (vendu + montant, à repasser ou refus)</div>`;
+  } else h += p.addr ? `<div class="warn2">Dis le résultat, ou touche-le ci-dessous (montant = vendu) :</div>` : `<div class="bad">⚠️ Résultat non compris (vendu + montant, à repasser ou refus)</div>`;
   R.innerHTML = h;
-  if(p.status === "vendu" && !p.montant){
+  $("#vSt").style.display = p.addr && !p.status ? "" : "none";
+  if(p.addr && !p.status){
+    $("#vAmts").innerHTML = cfg.prix.map(x => `<button class="amt" data-p="${x}">${eur(x * p.nb)}</button>`).join("");
+    $$("#vAmts .amt").forEach(b => b.onclick = () => { stopListen(); p.status = "vendu"; p.montant = +b.dataset.p * p.nb; renderVoice(); });
+  } else if(p.status === "vendu" && !p.montant){
     $("#vAmts").innerHTML = cfg.prix.map(x => `<button class="amt" data-p="${x}">${eur(x * p.nb)}</button>`).join("");
     $$("#vAmts .amt").forEach(b => b.onclick = () => { p.montant = +b.dataset.p * p.nb; renderVoice(); });
   }
   $("#vOk").disabled = !(p.addr && p.status && (p.status !== "vendu" || p.montant > 0));
 }
 function vSetText(alts){
-  const parsed = alts.filter(Boolean).map(parseVoice);
+  const parsed = alts.filter(Boolean).map(a => parseVoice((vBase ? vBase + " " : "") + a.trim()));
   parsed.sort((a, b) => voiceRank(b) - voiceRank(a));
   vParsed = parsed[0] || null;
   $("#vText").value = vParsed ? vParsed.text : "";
   renderVoice();
 }
 function stopListen(){ if(rec && listening){ try{ rec.stop(); }catch(e){} } }
-function startListen(){
+function startListen(auto){
   if(listening){ stopListen(); return; }
+  // adresse déjà comprise mais pas le résultat : on complète au lieu de tout remplacer
+  vBase = vParsed && vParsed.addr && !vParsed.status ? vParsed.text : "";
+  if(!auto) vRetry = 0;
   if(!SR){ vInfo("La dictée directe n'est pas disponible ici : touche le champ ci-dessous puis le 🎤 du clavier.", true); $("#vText").focus(); return; }
   rec = new SR(); rec.lang = "fr-FR"; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
-  rec.onstart = () => { listening = true; $("#vMic").classList.add("on"); vInfo("🎙 J'écoute… parle maintenant"); };
+  rec.onstart = () => { listening = true; $("#vMic").classList.add("on"); vInfo(vBase ? "🎙 Et le résultat ? (vendu + prix, à repasser, refus)" : "🎙 J'écoute… parle maintenant"); };
   rec.onresult = e => {
     const res = Array.from(e.results), last = res[res.length - 1];
     if(last.isFinal){
       const alts = res.length === 1 ? Array.from(last).map(x => x.transcript) : [res.map(r => r[0].transcript).join(" ")];
       vSetText(alts);
-    } else { $("#vText").value = res.map(r => r[0].transcript).join(" "); }
+    } else { $("#vText").value = (vBase ? vBase + " " : "") + res.map(r => r[0].transcript).join(" "); }
   };
   rec.onerror = e => {
-    if(e.error === "not-allowed" || e.error === "service-not-allowed") vInfo("Micro non autorisé. Autorise-le dans les réglages, ou touche le champ puis le 🎤 du clavier.", true);
+    if(e.error === "no-speech" || e.error === "not-allowed" || e.error === "service-not-allowed") vRetry = 9;
+    if(vBase && (e.error === "not-allowed" || e.error === "service-not-allowed")) vInfo("Touche 🎤 et dis le résultat, ou touche-le ci-dessous.", true);
+    else if(e.error === "not-allowed" || e.error === "service-not-allowed") vInfo("Micro non autorisé. Autorise-le dans les réglages, ou touche le champ puis le 🎤 du clavier.", true);
     else if(e.error === "no-speech") vInfo("Rien entendu. Touche 🎤 pour réessayer.", true);
     else if(e.error === "network") vInfo("La dictée a besoin d'Internet. Utilise le 🎤 du clavier.", true);
     else if(e.error !== "aborted") vInfo("Dictée interrompue (" + e.error + "). Touche 🎤 pour réessayer.", true);
   };
   rec.onend = () => {
     listening = false; $("#vMic").classList.remove("on");
+    // pause après l'adresse : on relance l'écoute automatiquement pour le résultat
+    if(openSheet === "#sVoice" && vParsed && vParsed.addr && !vParsed.status && vRetry < 2){ vRetry++; setTimeout(() => { if(openSheet === "#sVoice" && !listening) startListen(true); }, 150); return; }
     if($("#vListen").textContent.startsWith("🎙")) vInfo(vParsed && $("#vOk").disabled === false ? "" : (vParsed ? "Vérifie ou corrige le texte, ou touche 🎤 pour redire." : ""), true);
   };
   try{ rec.start(); }catch(err){ listening = false; vInfo("Impossible de lancer la dictée : touche le champ puis le 🎤 du clavier.", true); }
 }
 function openVoice(){
   closeSheets(); setAddMode(false); pendingVoice = null;
-  vParsed = null; $("#vText").value = ""; vInfo(""); renderVoice();
+  vParsed = null; vBase = ""; vRetry = 0; $("#vText").value = ""; vInfo(""); renderVoice();
   showSheet("#sVoice"); startListen();
 }
 function voiceSave(p){
@@ -884,7 +896,9 @@ function voiceSave(p){
   map.setView([a.lat, a.lon], Math.max(map.getZoom(), 18));
 }
 $("#bMic").onclick = openVoice;
-$("#vMic").onclick = startListen;
+$("#vMic").onclick = () => startListen(false);
+$("#vRep").onclick = () => { if(!vParsed) return; stopListen(); vParsed.status = "repasser"; renderVoice(); };
+$("#vKo").onclick = () => { if(!vParsed) return; stopListen(); vParsed.status = "refus"; renderVoice(); };
 $("#vText").oninput = () => { vParsed = parseVoice($("#vText").value); renderVoice(); };
 $("#vCancel").onclick = () => { stopListen(); closeSheets(); };
 $("#vOk").onclick = () => { if(vParsed && !$("#vOk").disabled){ stopListen(); voiceSave(vParsed); } };
