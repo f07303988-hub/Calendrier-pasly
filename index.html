@@ -13,7 +13,7 @@
 <style>
 :root{
   --bg:#f4f6f8;--card:#fff;--ink:#1b2430;--mut:#6b7684;--line:#e3e7ec;
-  --pri:#1f3b57;--todo:#8a94a3;--ok:#2e7d32;--rep:#e68a00;--ko:#c62828;
+  --pri:#1f3b57;--todo:#8a94a3;--ok:#2e7d32;--rep:#e68a00;--ko:#c62828;--vac:#6a1b9a;
   --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -102,6 +102,9 @@ input,textarea,select{font:inherit;font-size:16px}
 .btn.ok{background:var(--ok);color:#fff}
 .btn.rep{background:var(--rep);color:#fff}
 .btn.ko{background:var(--ko);color:#fff}
+.btn.vac{background:var(--vac);color:#fff}
+.big3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:14px}
+.big3 .btn{padding:13px 4px;font-size:14px}
 .btn.pri{background:var(--pri);color:#fff}
 .btn.ghost{background:#eef1f4}
 .btn.w{width:100%}
@@ -219,6 +222,7 @@ input,textarea,select{font:inherit;font-size:16px}
     <button class="chip" data-f="vendu"><i class="dot" style="background:var(--ok)"></i>Vendus <b id="cVendu">0</b></button>
     <button class="chip" data-f="repasser"><i class="dot" style="background:var(--rep)"></i>À repasser <b id="cRep">0</b></button>
     <button class="chip" data-f="refus"><i class="dot" style="background:var(--ko)"></i>Refus <b id="cRefus">0</b></button>
+    <button class="chip" data-f="vacant"><i class="dot" style="background:var(--vac)"></i>Vacants <b id="cVac">0</b></button>
   </div>
   <div id="prog"><i></i></div>
   <div class="warn" id="wBackup"><span id="wBackupT"></span><button id="wBackupB">💾 Sauvegarder</button></div>
@@ -279,9 +283,10 @@ input,textarea,select{font:inherit;font-size:16px}
   <div class="qn" id="qn">
     <button>Absent</button><button>Revenir le week-end</button><button>Revenir en soirée</button><button>Pas de monnaie</button>
   </div>
-  <div class="big2">
+  <div class="big3">
     <button class="btn rep" id="bRep">🔁 À repasser</button>
     <button class="btn ko" id="bKo">✖ Refus</button>
+    <button class="btn vac" id="bVac">🏚 Vacant</button>
   </div>
 
   <button class="btn ghost w" id="bAddRue" style="margin-top:12px">➕ Ajouter un numéro dans cette rue</button>
@@ -296,7 +301,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <div class="sheet" id="sVoice">
   <div class="grip"></div>
   <h2>🎤 Saisie vocale</h2>
-  <div class="sub">Dis le numéro, la rue, puis le résultat. Ex. : « 12 rue Pasteur calendrier numéro 45 vendu 10 euros chèque » · « 5 bis rue de la Gare à repasser le soir » · « 8 rue du Moulin refus »</div>
+  <div class="sub">Dis le numéro, la rue, puis le résultat. Ex. : « 12 rue Pasteur calendrier numéro 45 vendu 10 euros chèque » · « 5 bis rue de la Gare à repasser le soir » · « 8 rue du Moulin refus » · « 3 rue Haute logement vacant »</div>
   <div class="vlisten" id="vListen"></div>
   <div class="rowf" style="margin-top:10px">
     <input class="inp" id="vText" placeholder="Ce que tu as dit (modifiable)" autocomplete="off">
@@ -381,8 +386,8 @@ input,textarea,select{font:inherit;font-size:16px}
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
-const COL = {todo:"#8a94a3", vendu:"#2e7d32", repasser:"#e68a00", refus:"#c62828"};
-const LIB = {todo:"À faire", vendu:"Vendu", repasser:"À repasser", refus:"Refus"};
+const COL = {todo:"#8a94a3", vendu:"#2e7d32", repasser:"#e68a00", refus:"#c62828", vacant:"#6a1b9a"};
+const LIB = {todo:"À faire", vendu:"Vendu", repasser:"À repasser", refus:"Refus", vacant:"Vacant"};
 const MODES = {especes:"Espèces", cheque:"Chèque", cb:"Autre"};
 
 const $ = s => document.querySelector(s);
@@ -468,7 +473,7 @@ map.on("zoomend", drawAll);
 
 /* ---------- Statistiques ---------- */
 function stats(){
-  const s = {tous:0, todo:0, vendu:0, repasser:0, refus:0, total:0, cal:0, modes:{especes:0, cheque:0, cb:0}};
+  const s = {tous:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, total:0, cal:0, modes:{especes:0, cheque:0, cb:0}};
   addrs.forEach(a => {
     if(a.hidden || !inSect(a)) return;
     s.tous++;
@@ -494,8 +499,8 @@ function updateStats(){
   const s = stats();
   $("#total").textContent = eur(s.total);
   $("#cTous").textContent = s.tous; $("#cTodo").textContent = s.todo; $("#cVendu").textContent = s.vendu;
-  $("#cRep").textContent = s.repasser; $("#cRefus").textContent = s.refus;
-  const done = s.vendu + s.refus;
+  $("#cRep").textContent = s.repasser; $("#cRefus").textContent = s.refus; $("#cVac").textContent = s.vacant;
+  const done = s.vendu + s.refus + s.vacant;
   $("#prog i").style.width = s.tous ? (100*done/s.tous) + "%" : "0";
   $$("#chips .chip[data-f]").forEach(c => c.classList.toggle("on", c.dataset.f === cfg.filtre));
   const n = (cfg.secteur||[]).length;
@@ -513,7 +518,7 @@ $("#chSect").onclick = () => {
 let sectDraft = [];
 function streets(){
   const r = {};
-  addrs.forEach(a => { if(a.hidden) return; const x = r[a.rue] = r[a.rue] || {n:0, done:0}; x.n++; const st = statusOf(a.id); if(st === "vendu" || st === "refus") x.done++; });
+  addrs.forEach(a => { if(a.hidden) return; const x = r[a.rue] = r[a.rue] || {n:0, done:0}; x.n++; const st = statusOf(a.id); if(st === "vendu" || st === "refus" || st === "vacant") x.done++; });
   return r;
 }
 function renderSect(){
@@ -628,6 +633,7 @@ $("#amtOk").onclick = () => setVendu(parseFloat(String($("#amtOther").value).rep
 function curLabel(){ const a = addrs.find(x => x.id === selId); return a ? a.num + " " + a.rue : ""; }
 $("#bRep").onclick = () => vMode ? hvSet("repasser") : record("repasser", null, "🔁 " + curLabel() + " à repasser");
 $("#bKo").onclick = () => vMode ? hvSet("refus") : record("refus", null, "✖ Refus " + curLabel());
+$("#bVac").onclick = () => vMode ? hvSet("vacant") : record("vacant", null, "🏚 " + curLabel() + " : logement vacant");
 $("#bReset").onclick = () => { if(!selId) return; const u = snap(), l = curLabel(); delete visits[selId]; save(K.visits, visits); const id = selId; closeSheets(); refreshMarker(id); updateStats(); afterChange(u, l + " remis à faire"); };
 $("#bHide").onclick = async () => {
   const a = addrs.find(x => x.id === selId); if(!a) return;
@@ -666,7 +672,7 @@ function renderList(){
       <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
       <div><b>${s.repasser}</b><small>À repasser</small></div>
       <div><b>${s.todo}</b><small>Pas encore faites</small></div>
-    </div><button class="btn pri w" id="lPrint" style="margin:6px 0 10px">🖨 Récapitulatif PDF (imprimer / envoyer)</button><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus</p>`;
+    </div><button class="btn pri w" id="lPrint" style="margin:6px 0 10px">🖨 Récapitulatif PDF (imprimer / envoyer)</button><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus · ${s.vacant} vacant${s.vacant>1?"s":""}</p>`;
     $("#lPrint").onclick = printRecap;
     return;
   }
@@ -679,10 +685,10 @@ function renderList(){
     html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, eur(v.montant), MODES[v.mode||"especes"] + " · " + (v.nb||1) + " cal." + (v.calNum ? " n° " + v.calNum : "") + " · " + fmtDate(v.t)); }).join("") : `<div class="empty">Pas encore de vente</div>`;
   } else {
     const rues = {};
-    live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, todo:0, vendu:0, repasser:0, refus:0, eur:0, first:a}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu") r.eur += +visits[a.id].montant || 0; });
+    live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, eur:0, first:a}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu") r.eur += +visits[a.id].montant || 0; });
     html = Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n];
       const seg = k => `<i style="width:${100*r[k]/r.n}%;background:${COL[k]}"></i>`;
-      return `<button class="item" data-rue="${esc(n)}"><span class="t"><b>${esc(n)}</b><small>${r.vendu + r.refus}/${r.n} faites · ${r.repasser} à repasser · ${r.todo} restantes</small><div class="bar">${seg("vendu")}${seg("repasser")}${seg("refus")}</div></span><span class="r">${eur(r.eur)}</span></button>`; }).join("") || `<div class="empty">Aucune adresse</div>`;
+      return `<button class="item" data-rue="${esc(n)}"><span class="t"><b>${esc(n)}</b><small>${r.vendu + r.refus + r.vacant}/${r.n} faites · ${r.repasser} à repasser${r.vacant ? " · " + r.vacant + " vacant" + (r.vacant>1?"s":"") : ""} · ${r.todo} restantes</small><div class="bar">${seg("vendu")}${seg("repasser")}${seg("refus")}${seg("vacant")}</div></span><span class="r">${eur(r.eur)}</span></button>`; }).join("") || `<div class="empty">Aucune adresse</div>`;
   }
   B.innerHTML = html;
   B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
@@ -794,6 +800,7 @@ function bestStreet(spoken){
 const NW_END = "(?![a-z0-9à-ÿ])";
 const RX_REFUS = new RegExp("\\b(refus[ée]?e?s?|refuse|pas int[ée]ress[ée]e?s?|non merci|veut pas|veulent pas)" + NW_END);
 const RX_REP = new RegExp("(?:\\b[àa]\\s+)?\\b(repass(?:er|e|é|ez)|absents?|revenir|reviens|personne|pas l[àa])" + NW_END);
+const RX_VAC = new RegExp("(?:\\b(?:logement|maison|appartement)\\s+(?:est\\s+)?|(?:^|[\\s,']))(vacante?s?|vides?|inhabit[ée]e?s?|abandonn[ée]e?s?|[àa] vendre|[àa] louer|pas habit[ée]e?s?|n'y habite)" + NW_END);
 const RX_VENDU = new RegExp("\\b(vendus?|vendue?s?|vente|pris|achet[ée]e?s?)" + NW_END);
 const RX_AMT = /(\d+(?:[.,]\d{1,2})?)\s*(?:euros?|€)(?:\s+(\d{1,2})\b(?!\s*(?:calendrier|cal)))?/;
 const RX_CALN = /(?:\bcalendriers?\s+(?:num[ée]ros?|n°|no\.?)|\bn(?:um[ée]ros?|°)\s+(?:de\s+|du\s+)?calendriers?)\s*(\d+(?:\s*(?:et|,|-|à|a)\s*\d+)*)/;
@@ -806,7 +813,7 @@ function parseVoice(raw){
   let t = " " + p.text.toLowerCase().replace(/[’`]/g, "'").replace(/€/g, " euros ").replace(/\s+/g, " ").trim() + " ";
   t = " " + numWords(t.trim()) + " ";
   // début de la partie « résultat » = premier mot-clé de statut, paiement ou montant
-  const marks = [RX_CALN, RX_REFUS, RX_REP, RX_VENDU, RX_AMT, RX_NB, RX_CHQ, RX_CB, RX_ESP].map(r => { const m = t.match(r); return m ? m.index : -1; }).filter(i => i > 0);
+  const marks = [RX_CALN, RX_REFUS, RX_VAC, RX_REP, RX_VENDU, RX_AMT, RX_NB, RX_CHQ, RX_CB, RX_ESP].map(r => { const m = t.match(r); return m ? m.index : -1; }).filter(i => i > 0);
   const cut = marks.length ? Math.min(...marks) : t.length;
   let addrPart = t.slice(0, cut).trim().replace(/[,.;:-]+$/, "").trim(), rest = t.slice(cut);
   // numéro + rue
@@ -833,6 +840,7 @@ function parseVoice(raw){
   // statut
   let sm;
   if((sm = rest.match(RX_REFUS))) p.status = "refus";
+  else if((sm = rest.match(RX_VAC))) p.status = "vacant";
   else if((sm = rest.match(RX_REP))) p.status = "repasser";
   else if((sm = rest.match(RX_VENDU)) || p.montant > 0) p.status = "vendu";
   if(p.status !== "vendu"){
@@ -937,6 +945,7 @@ function hvRefresh(){
   $("#hvOk").disabled = !(hvStatus === "vendu" ? amt > 0 : !!hvStatus);
   $("#bRep").classList.toggle("sel", hvStatus === "repasser");
   $("#bKo").classList.toggle("sel", hvStatus === "refus");
+  $("#bVac").classList.toggle("sel", hvStatus === "vacant");
 }
 // ouvre la fiche de la maison reconnue, pré-remplie, sans rien enregistrer
 function goHouse(p){
@@ -962,7 +971,7 @@ $("#hvOk").onclick = () => {
   if(a.hidden){ a.hidden = false; save(K.addr, addrs); }
   if(!inSect(a)){ cfg.secteur.push(a.rue); save(K.cfg, cfg); }
   if(hvStatus === "vendu"){ const m = hvAmt(); if(!(m > 0)){ toast("Indique le montant"); return; } setVendu(m); }
-  else if(hvStatus) record(hvStatus, null, (hvStatus === "refus" ? "✖ Refus " : "🔁 ") + a.num + " " + a.rue + (hvStatus === "repasser" ? " à repasser" : ""));
+  else if(hvStatus) record(hvStatus, null, (hvStatus === "refus" ? "✖ Refus " : hvStatus === "vacant" ? "🏚 " : "🔁 ") + a.num + " " + a.rue + (hvStatus === "repasser" ? " à repasser" : hvStatus === "vacant" ? " : logement vacant" : ""));
 };
 $("#hvCancel").onclick = () => { closeSheets(); toast("Rien n'a été enregistré"); };
 $("#hvMic").onclick = () => { if(!hvStatus && vParsed){ vParsed.status = ""; } else vParsed = null; startListen(false); };
@@ -1094,7 +1103,7 @@ function recapPdf(){
   const kpi = [
     [eur(s.total), "Total encaissé"], [eur(s.modes.especes), "Espèces"], [eur(s.modes.cheque), "Chèques"], [eur(s.modes.cb), "Autre"],
     [calSold() + " / " + cfg.stock, "Calendriers vendus (reste " + (cfg.stock - calSold()) + ")"], [String(s.vendu), "Ventes"], [s.vendu ? eur(s.total / s.vendu) : "—", "Moyenne par vente"], [s.cal ? eur(s.total / s.cal) : "—", "Moyenne par calendrier"],
-    [String(s.repasser), "À repasser"], [String(s.refus), "Refus"], [String(s.todo), "Non visitées"], [(s.tous ? Math.round(100 * (s.vendu + s.refus) / s.tous) : 0) + " %", "Avancement"]
+    [String(s.repasser), "À repasser"], [s.refus + " / " + s.vacant, "Refus / logements vacants"], [String(s.todo), "Non visitées"], [(s.tous ? Math.round(100 * (s.vendu + s.refus + s.vacant) / s.tous) : 0) + " %", "Avancement"]
   ];
   const gw = (d.W - 3*8) / 4, gh = 38;
   kpi.forEach((k, i) => {
@@ -1106,11 +1115,11 @@ function recapPdf(){
   d.y += Math.ceil(kpi.length / 4) * (gh + 8) + 4;
 
   const rues = {};
-  live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, vendu:0, repasser:0, refus:0, todo:0, cal:0, eur:0}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
+  live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, vendu:0, repasser:0, refus:0, vacant:0, todo:0, cal:0, eur:0}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
   const W = d.W;
-  pdfTable(d, "Par rue", [{t:"Rue", w:W-7*52}, {t:"Adr.", w:52, a:"r"}, {t:"Ventes", w:52, a:"r"}, {t:"Cal.", w:52, a:"r"}, {t:"À rep.", w:52, a:"r"}, {t:"Refus", w:52, a:"r"}, {t:"Restant", w:52, a:"r"}, {t:"Montant", w:52, a:"r"}],
-    Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n]; return [n, r.n, r.vendu, r.cal, r.repasser, r.refus, r.todo, eur(r.eur)]; }),
-    ["Total", s.tous, s.vendu, s.cal, s.repasser, s.refus, s.todo, eur(s.total)]);
+  pdfTable(d, "Par rue", [{t:"Rue", w:W-7*45-58}, {t:"Adr.", w:45, a:"r"}, {t:"Ventes", w:45, a:"r"}, {t:"Cal.", w:45, a:"r"}, {t:"À rep.", w:45, a:"r"}, {t:"Refus", w:45, a:"r"}, {t:"Vacants", w:45, a:"r"}, {t:"Restant", w:45, a:"r"}, {t:"Montant", w:58, a:"r"}],
+    Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n]; return [n, r.n, r.vendu, r.cal, r.repasser, r.refus, r.vacant, r.todo, eur(r.eur)]; }),
+    ["Total", s.tous, s.vendu, s.cal, s.repasser, s.refus, s.vacant, s.todo, eur(s.total)]);
 
   const ventes = live.filter(a => statusOf(a.id) === "vendu");
   pdfTable(d, "Détail des ventes (" + ventes.length + ")", [{t:"Rue", w:W-40-36-62-60-82-62}, {t:"N°", w:40}, {t:"Cal.", w:36, a:"r"}, {t:"N° cal.", w:62}, {t:"Paiement", w:60}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
