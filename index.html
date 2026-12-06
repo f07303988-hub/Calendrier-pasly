@@ -59,6 +59,18 @@ input,textarea,select{font:inherit;font-size:16px}
 #addBanner #addHere{margin:8px 14px 0 0;margin-left:0;font-weight:700}
 #bList{bottom:calc(var(--safe-b) + 80px)}
 #bMenu{bottom:calc(var(--safe-b) + 20px)}
+#bMic{bottom:calc(var(--safe-b) + 260px);background:var(--ko);color:#fff;font-size:22px}
+/* Saisie vocale */
+.vlisten{display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fdecea;color:var(--ko);font-weight:700;font-size:14px}
+.vlisten.show{display:block}
+.vlisten.info{background:#eef1f4;color:var(--mut);font-weight:500}
+#vMic{min-width:52px;font-size:20px}
+#vMic.on{background:var(--ko);animation:pulse .8s infinite alternate}
+.vres{margin-top:12px;font-size:15px;line-height:1.55}
+.vres .ok{color:var(--ok);font-weight:700}
+.vres .bad{color:var(--ko);font-weight:700}
+.vres .warn2{color:#a35f00;font-size:13px}
+.btn:disabled{opacity:.4}
 #addBanner{position:fixed;left:12px;right:72px;bottom:calc(var(--safe-b) + 20px);z-index:1000;background:var(--pri);color:#fff;border-radius:12px;padding:12px;font-size:14px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #addBanner button{color:#fff;text-decoration:underline;margin-left:6px}
 
@@ -214,6 +226,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <button class="fab" id="bList" title="Listes">📋</button>
 <button class="fab" id="bMenu" title="Menu">☰</button>
 <button class="fab" id="bAdd" title="Ajouter un numéro">➕</button>
+<button class="fab" id="bMic" title="Saisie vocale">🎤</button>
 <div id="addBanner"><span id="addTxt">Touche la carte à l'emplacement de la maison.</span><br><button id="addHere">📍 À ma position</button><button id="addCancel">Annuler</button></div>
 
 <div class="back" id="back"></div>
@@ -256,6 +269,25 @@ input,textarea,select{font:inherit;font-size:16px}
   <div class="links">
     <button id="bReset">Remettre « à faire »</button>
     <button id="bHide">Masquer cette adresse</button>
+  </div>
+</div>
+
+<!-- Saisie vocale -->
+<div class="sheet" id="sVoice">
+  <div class="grip"></div>
+  <h2>🎤 Saisie vocale</h2>
+  <div class="sub">Dis le numéro, la rue, puis le résultat. Ex. : « 12 rue Pasteur vendu 10 euros chèque » · « 5 bis rue de la Gare à repasser le soir » · « 8 rue du Moulin refus »</div>
+  <div class="vlisten" id="vListen"></div>
+  <div class="rowf" style="margin-top:10px">
+    <input class="inp" id="vText" placeholder="Ce que tu as dit (modifiable)" autocomplete="off">
+    <button class="btn pri" id="vMic">🎤</button>
+  </div>
+  <div class="vres" id="vRes"></div>
+  <div class="grid" id="vAmts" style="margin-top:8px"></div>
+  <button class="btn ghost w" id="vAdd" style="margin-top:10px;display:none">➕ Ajouter ce numéro sur la carte</button>
+  <div class="big2">
+    <button class="btn ghost" id="vCancel">Annuler</button>
+    <button class="btn ok" id="vOk" disabled>✅ Enregistrer</button>
   </div>
 </div>
 
@@ -634,36 +666,36 @@ $("#bLoc").onclick = () => {
 };
 
 /* ---------- Ajout manuel d'un numéro ---------- */
-let addMode = false, addRue = "";
-function setAddMode(on, rue){
-  addMode = on; addRue = on ? (rue || "") : "";
+let addMode = false, addRue = "", addNum = "", pendingVoice = null;
+function setAddMode(on, rue, num){
+  addMode = on; addRue = on ? (rue || "") : ""; addNum = on ? (num || "") : "";
   $("#addTxt").textContent = addRue ? "Touche la carte pour placer le nouveau numéro dans « " + addRue + " »." : "Touche la carte à l'emplacement de la maison.";
   $("#addHere").style.display = meMk ? "" : "none";
   $("#addBanner").style.display = on ? "block" : "none"; $("#map").style.cursor = on ? "crosshair" : "";
 }
 $("#mAdd").onclick = () => { closeSheets(); setAddMode(true); };
 $("#bAdd").onclick = () => { closeSheets(); setAddMode(!addMode); };
-$("#addCancel").onclick = () => setAddMode(false);
+$("#addCancel").onclick = () => { pendingVoice = null; setAddMode(false); };
 $("#addHere").onclick = () => { if(meMk) addAt(meMk.getLatLng()); };
 $("#bAddRue").onclick = () => { const a = addrs.find(x => x.id === selId); closeSheets(); setAddMode(true, a ? a.rue : ""); };
 map.on("click", e => { if(addMode) addAt(e.latlng); });
 
 async function addAt(ll){
-  const preset = addRue; setAddMode(false);
+  const preset = addRue, presetNum = addNum; setAddMode(false);
   let near = null, dmin = Infinity;
   addrs.forEach(a => { const d = map.distance(ll, [a.lat, a.lon]); if(d < dmin){ dmin = d; near = a; } });
   const rues = Array.from(new Set(addrs.map(a => a.rue))).sort((a,b) => a.localeCompare(b, "fr"));
   const r = await modal({title:"Ajouter un numéro", text:"Choisis une rue existante ou tape le nom d'une nouvelle rue.",
-    fields:[{k:"num", ph:"Numéro (ex. 12 bis)", mode:"text"}, {k:"rue", ph:"Rue", value: preset || (near && dmin < 150 ? near.rue : ""), list: rues}], ok:"Ajouter"});
-  if(!r) return;
-  if(!r.rue){ toast("Indique au moins la rue"); return; }
+    fields:[{k:"num", ph:"Numéro (ex. 12 bis)", mode:"text", value: presetNum}, {k:"rue", ph:"Rue", value: preset || (near && dmin < 150 ? near.rue : ""), list: rues}], ok:"Ajouter"});
+  if(!r){ pendingVoice = null; return; }
+  if(!r.rue){ pendingVoice = null; toast("Indique au moins la rue"); return; }
   // reprend l'orthographe exacte d'une rue existante si elle correspond
   const rue = rues.find(x => norm(x) === norm(r.rue)) || r.rue;
   const num = r.num || "s/n";
   const dup = addrs.find(x => !x.hidden && norm(x.num) === norm(num) && norm(x.rue) === norm(rue));
   if(dup){
     const c = await modal({title:"Ce numéro existe déjà", text: num + " " + rue + " est déjà sur la carte. L'ajouter quand même ?", ok:"Ajouter quand même"});
-    if(!c){ map.setView([dup.lat, dup.lon], 19); openHouse(dup.id); return; }
+    if(!c){ map.setView([dup.lat, dup.lon], 19); if(pendingVoice){ const p = pendingVoice; pendingVoice = null; p.addr = dup; voiceSave(p); } else openHouse(dup.id); return; }
   }
   const u = snap();
   const a = {id:"man_" + Date.now(), num, rue, lat:ll.lat, lon:ll.lng, manual:true};
@@ -671,8 +703,192 @@ async function addAt(ll){
   // une nouvelle rue est ajoutée au secteur pour rester visible
   if(sectActive() && !cfg.secteur.includes(rue)){ cfg.secteur.push(rue); save(K.cfg, cfg); }
   if(cfg.filtre !== "tous" && cfg.filtre !== "todo"){ cfg.filtre = "tous"; save(K.cfg, cfg); }
-  drawAll(); updateStats(); afterChange(u, "➕ " + num + " " + rue + " ajouté"); openHouse(a.id);
+  drawAll(); updateStats(); afterChange(u, "➕ " + num + " " + rue + " ajouté");
+  if(pendingVoice){ const p = pendingVoice; pendingVoice = null; p.addr = a; voiceSave(p); } else openHouse(a.id);
 }
+
+
+/* ---------- Saisie vocale ---------- */
+/* VOICE-PARSER-START */
+const NUMW = ["zéro","un","deux","trois","quatre","cinq","six","sept","huit","neuf","dix","onze","douze","treize","quatorze","quinze","seize","dix-sept","dix-huit","dix-neuf"];
+const TENW = {vingt:20, trente:30, quarante:40, cinquante:50, soixante:60};
+const NWRX = "(?:(?:vingt|trente|quarante|cinquante|soixante)(?:[- ](?:et[- ])?(?:dix[- ](?:sept|huit|neuf)|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize))?|dix[- ](?:sept|huit|neuf)|z[ée]ro|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize)";
+function wordVal(w){
+  w = w.toLowerCase().replace(/\s+/g, "-").replace(/-et-/g, "-").replace(/^une$/, "un").replace(/-une$/, "-un");
+  const i = NUMW.indexOf(w); if(i >= 0) return i;
+  const p = w.split("-"); if(TENW[p[0]] === undefined) return null;
+  const rest = p.slice(1).join("-"); if(!rest) return TENW[p[0]];
+  const j = NUMW.indexOf(rest); return j >= 0 ? TENW[p[0]] + j : null;
+}
+// nombres en lettres → chiffres, seulement au début (numéro) ou devant euros / calendriers (pour ne pas abîmer « rue du Huit Mai »)
+function numWords(t){
+  t = t.replace(new RegExp("^(" + NWRX + ")(?=\\s)", "i"), (m, w) => { const v = wordVal(w); return v === null ? m : String(v); });
+  return t.replace(new RegExp("(^|\\s)(" + NWRX + ")(?=\\s*(?:euros?|€|calendriers?))", "gi"), (m, a, w) => { const v = wordVal(w); return v === null ? m : a + v; });
+}
+const STREET_STOP = new Set(["rue","de","du","des","la","le","les","l","d","avenue","allee","allees","impasse","chemin","place","route","ruelle","sentier","square","boulevard","cour","cite","residence","lotissement","hameau","voie","sente","chaussee","grande","grand","petite","petit"]);
+function words(s){ return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").split(/[^a-z0-9]+/).filter(Boolean); }
+function bigrams(s){ const b = []; for(let i = 0; i < s.length - 1; i++) b.push(s.slice(i, i+2)); return b; }
+function dice(a, b){
+  if(!a || !b) return 0; if(a === b) return 1;
+  const A = bigrams(a), B = bigrams(b); if(!A.length || !B.length) return 0;
+  const m = {}; A.forEach(x => m[x] = (m[x]||0) + 1); let n = 0;
+  B.forEach(x => { if(m[x]){ n++; m[x]--; } });
+  return 2 * n / (A.length + B.length);
+}
+function streetScore(spoken, rue){
+  const sw = words(spoken), rw = words(rue);
+  const sFull = sw.join(""), rFull = rw.join("");
+  const sCore = sw.filter(w => !STREET_STOP.has(w)).join(""), rCore = rw.filter(w => !STREET_STOP.has(w)).join("");
+  let sc = Math.max(dice(sFull, rFull), sCore && rCore ? dice(sCore, rCore) : 0);
+  if(sCore.length >= 4 && rCore && (rCore.includes(sCore) || sCore.includes(rCore))) sc = Math.max(sc, 0.88);
+  // même type de voie (rue / chemin / impasse…) : léger bonus
+  if(sw[0] && rw[0] && sw[0] === rw[0] && STREET_STOP.has(sw[0])) sc += 0.03;
+  return sc;
+}
+function bestStreet(spoken){
+  const rues = Array.from(new Set(addrs.filter(a => !a.hidden).map(a => a.rue)));
+  let best = null, bs = 0;
+  rues.forEach(r => { let s = streetScore(spoken, r); if(sectActive() && cfg.secteur.includes(r)) s += 0.04; if(s > bs){ bs = s; best = r; } });
+  return bs >= 0.5 ? {rue: best, score: bs} : null;
+}
+const NW_END = "(?![a-z0-9à-ÿ])";
+const RX_REFUS = new RegExp("\\b(refus[ée]?e?s?|refuse|pas int[ée]ress[ée]e?s?|non merci|veut pas|veulent pas)" + NW_END);
+const RX_REP = new RegExp("(?:\\b[àa]\\s+)?\\b(repass(?:er|e|é|ez)|absents?|revenir|reviens|personne|pas l[àa])" + NW_END);
+const RX_VENDU = new RegExp("\\b(vendus?|vendue?s?|vente|pris|achet[ée]e?s?)" + NW_END);
+const RX_AMT = /(\d+(?:[.,]\d{1,2})?)\s*(?:euros?|€)(?:\s+(\d{1,2})\b(?!\s*(?:calendrier|cal)))?/;
+const RX_NB = /(\d+)\s*(?:calendriers?|cal\b)/;
+const RX_CHQ = /(?:\b(?:en|par|au)\s+)?\bch[eè]ques?\b/;
+const RX_CB = /(?:\b(?:en|par|au)\s+)?\b(carte(?:\s+bleue)?|cb|virement|lydia|paylib|wero|autre)\b/;
+const RX_ESP = /(?:\b(?:en|par)\s+)?\b(esp[eè]ces?|liquide|cash)\b/;
+function parseVoice(raw){
+  const p = {text: String(raw||"").trim(), num:"", rueSpoken:"", rue:"", addr:null, status:"", montant:0, nb:1, mode: cfg.mode || "especes", note:"", modeSaid:false};
+  let t = " " + p.text.toLowerCase().replace(/[’`]/g, "'").replace(/€/g, " euros ").replace(/\s+/g, " ").trim() + " ";
+  t = " " + numWords(t.trim()) + " ";
+  // début de la partie « résultat » = premier mot-clé de statut, paiement ou montant
+  const marks = [RX_REFUS, RX_REP, RX_VENDU, RX_AMT, RX_NB, RX_CHQ, RX_CB, RX_ESP].map(r => { const m = t.match(r); return m ? m.index : -1; }).filter(i => i > 0);
+  const cut = marks.length ? Math.min(...marks) : t.length;
+  let addrPart = t.slice(0, cut).trim().replace(/[,.;:-]+$/, "").trim(), rest = t.slice(cut);
+  // numéro + rue
+  addrPart = addrPart.replace(/^(au|le|du|numéro|numero|n°|no)\s+/, "");
+  let m = addrPart.match(/^(\d+)\s*(bis|ter|quater|[a-d](?=\s))?\s*,?\s*(.*)$/);
+  if(m){ p.num = m[1] + (m[2] ? " " + m[2] : ""); p.rueSpoken = m[3]; }
+  else if((m = addrPart.match(/^(.*?)[\s,]+(?:au |numéro |numero |n° ?)?(\d+)\s*(bis|ter|quater)?$/))){ p.rueSpoken = m[1]; p.num = m[2] + (m[3] ? " " + m[3] : ""); }
+  else p.rueSpoken = addrPart;
+  p.rueSpoken = p.rueSpoken.replace(/^(,|au|le)\s+/, "").trim();
+  if(p.rueSpoken){ const b = bestStreet(p.rueSpoken); if(b) p.rue = b.rue; }
+  if(p.rue && p.num){
+    const cands = addrs.filter(a => a.rue === p.rue && norm(a.num) === norm(p.num));
+    p.addr = cands.find(a => !a.hidden) || cands[0] || null;
+  }
+  // montant, nombre, paiement
+  if((m = rest.match(RX_AMT))){ p.montant = parseFloat(m[1].replace(",", ".")) + (m[2] ? +m[2] / (m[2].length === 1 ? 10 : 100) : 0); rest = rest.replace(m[0], " "); }
+  if((m = rest.match(RX_NB))){ p.nb = Math.max(1, Math.min(20, +m[1])); rest = rest.replace(m[0], " "); }
+  if(!p.montant && (m = rest.match(/\b(?:vendus?|vendue?s?|vente|pris)\s+(?:pour\s+|à\s+|a\s+)?(\d+(?:[.,]\d{1,2})?)\b/))){ p.montant = parseFloat(m[1].replace(",", ".")); rest = rest.replace(m[1], " "); }
+  if((m = rest.match(RX_CHQ))){ p.mode = "cheque"; p.modeSaid = true; rest = rest.replace(m[0], " "); }
+  else if((m = rest.match(RX_CB))){ p.mode = "cb"; p.modeSaid = true; rest = rest.replace(m[0], " "); }
+  else if((m = rest.match(RX_ESP))){ p.mode = "especes"; p.modeSaid = true; rest = rest.replace(m[0], " "); }
+  // statut
+  let sm;
+  if((sm = rest.match(RX_REFUS))) p.status = "refus";
+  else if((sm = rest.match(RX_REP))) p.status = "repasser";
+  else if((sm = rest.match(RX_VENDU)) || p.montant > 0) p.status = "vendu";
+  if(p.status !== "vendu"){
+    let note = rest;
+    if(sm && !/absent|personne|pas l/.test(sm[1] || "")) note = note.replace(sm[0], " ");
+    note = note.replace(/\s+/g, " ").replace(/^[\s,.;:-]*(?:et|mais|,)?\s*/, "").replace(/[\s,.;:-]+$/, "").trim();
+    if(note) p.note = note.charAt(0).toUpperCase() + note.slice(1);
+  }
+  return p;
+}
+function voiceRank(p){ return (p.addr ? 100 : 0) + (p.rue ? 30 : 0) + (p.num ? 10 : 0) + (p.status ? 10 : 0) + (p.status === "vendu" && p.montant ? 5 : 0); }
+/* VOICE-PARSER-END */
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, vParsed = null;
+function vInfo(msg, info){ const L = $("#vListen"); L.textContent = msg || ""; L.classList.toggle("show", !!msg); L.classList.toggle("info", !!info); }
+function renderVoice(){
+  const p = vParsed, R = $("#vRes");
+  $("#vAmts").innerHTML = ""; $("#vAdd").style.display = "none";
+  if(!p || !p.text){ R.innerHTML = ""; $("#vOk").disabled = true; return; }
+  let h = "";
+  if(p.addr){
+    h += `<div class="ok">📍 ${esc(p.addr.num)} ${esc(p.addr.rue)} ✓</div>`;
+    const v = visits[p.addr.id];
+    if(v) h += `<div class="warn2">⚠️ Déjà noté : ${LIB[v.status]}${v.status === "vendu" ? " " + eur(v.montant) : ""} — sera remplacé</div>`;
+    if(p.addr.hidden) h += `<div class="warn2">Adresse masquée</div>`;
+  } else if(p.rue && p.num){
+    h += `<div class="bad">⚠️ Pas de n° ${esc(p.num)} dans ${esc(p.rue)}</div>`;
+    $("#vAdd").style.display = "";
+  } else if(p.rue){
+    h += `<div class="bad">⚠️ Numéro non compris (${esc(p.rue)})</div>`;
+  } else {
+    h += `<div class="bad">⚠️ Rue non reconnue${p.rueSpoken ? " : « " + esc(p.rueSpoken) + " »" : ""}</div>`;
+  }
+  if(p.status){
+    let d = `<span class="state" style="background:${COL[p.status]};margin:4px 6px 0 0">${LIB[p.status]}</span>`;
+    if(p.status === "vendu") d += p.montant ? `<b>${eur(p.montant)}</b> · ${MODES[p.mode]} · ${p.nb} cal.` : `<span class="bad">Montant ? Touche-le ci-dessous</span>`;
+    if(p.note) d += ` · <i>${esc(p.note)}</i>`;
+    h += `<div>${d}</div>`;
+  } else h += `<div class="bad">⚠️ Résultat non compris (vendu + montant, à repasser ou refus)</div>`;
+  R.innerHTML = h;
+  if(p.status === "vendu" && !p.montant){
+    $("#vAmts").innerHTML = cfg.prix.map(x => `<button class="amt" data-p="${x}">${eur(x * p.nb)}</button>`).join("");
+    $$("#vAmts .amt").forEach(b => b.onclick = () => { p.montant = +b.dataset.p * p.nb; renderVoice(); });
+  }
+  $("#vOk").disabled = !(p.addr && p.status && (p.status !== "vendu" || p.montant > 0));
+}
+function vSetText(alts){
+  const parsed = alts.filter(Boolean).map(parseVoice);
+  parsed.sort((a, b) => voiceRank(b) - voiceRank(a));
+  vParsed = parsed[0] || null;
+  $("#vText").value = vParsed ? vParsed.text : "";
+  renderVoice();
+}
+function stopListen(){ if(rec && listening){ try{ rec.stop(); }catch(e){} } }
+function startListen(){
+  if(listening){ stopListen(); return; }
+  if(!SR){ vInfo("La dictée directe n'est pas disponible ici : touche le champ ci-dessous puis le 🎤 du clavier.", true); $("#vText").focus(); return; }
+  rec = new SR(); rec.lang = "fr-FR"; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
+  rec.onstart = () => { listening = true; $("#vMic").classList.add("on"); vInfo("🎙 J'écoute… parle maintenant"); };
+  rec.onresult = e => {
+    const res = Array.from(e.results), last = res[res.length - 1];
+    if(last.isFinal){
+      const alts = res.length === 1 ? Array.from(last).map(x => x.transcript) : [res.map(r => r[0].transcript).join(" ")];
+      vSetText(alts);
+    } else { $("#vText").value = res.map(r => r[0].transcript).join(" "); }
+  };
+  rec.onerror = e => {
+    if(e.error === "not-allowed" || e.error === "service-not-allowed") vInfo("Micro non autorisé. Autorise-le dans les réglages, ou touche le champ puis le 🎤 du clavier.", true);
+    else if(e.error === "no-speech") vInfo("Rien entendu. Touche 🎤 pour réessayer.", true);
+    else if(e.error === "network") vInfo("La dictée a besoin d'Internet. Utilise le 🎤 du clavier.", true);
+    else if(e.error !== "aborted") vInfo("Dictée interrompue (" + e.error + "). Touche 🎤 pour réessayer.", true);
+  };
+  rec.onend = () => {
+    listening = false; $("#vMic").classList.remove("on");
+    if($("#vListen").textContent.startsWith("🎙")) vInfo(vParsed && $("#vOk").disabled === false ? "" : (vParsed ? "Vérifie ou corrige le texte, ou touche 🎤 pour redire." : ""), true);
+  };
+  try{ rec.start(); }catch(err){ listening = false; vInfo("Impossible de lancer la dictée : touche le champ puis le 🎤 du clavier.", true); }
+}
+function openVoice(){
+  closeSheets(); setAddMode(false); pendingVoice = null;
+  vParsed = null; $("#vText").value = ""; vInfo(""); renderVoice();
+  showSheet("#sVoice"); startListen();
+}
+function voiceSave(p){
+  const a = p.addr; if(!a) return;
+  if(a.hidden){ a.hidden = false; save(K.addr, addrs); }
+  if(!inSect(a)){ cfg.secteur.push(a.rue); save(K.cfg, cfg); }
+  selId = a.id; $("#note").value = p.note || "";
+  if(p.status === "vendu"){ nb = p.nb; curMode = p.mode; setVendu(p.montant); }
+  else record(p.status, null, (p.status === "refus" ? "✖ Refus " : "🔁 ") + a.num + " " + a.rue + (p.status === "repasser" ? " à repasser" : ""));
+  map.setView([a.lat, a.lon], Math.max(map.getZoom(), 18));
+}
+$("#bMic").onclick = openVoice;
+$("#vMic").onclick = startListen;
+$("#vText").oninput = () => { vParsed = parseVoice($("#vText").value); renderVoice(); };
+$("#vCancel").onclick = () => { stopListen(); closeSheets(); };
+$("#vOk").onclick = () => { if(vParsed && !$("#vOk").disabled){ stopListen(); voiceSave(vParsed); } };
+$("#vAdd").onclick = () => { if(!vParsed) return; stopListen(); const p = vParsed; closeSheets(); pendingVoice = p; setAddMode(true, p.rue, p.num); };
 
 /* ---------- Menu : actions ---------- */
 $("#mStock").onclick = async () => {
