@@ -332,7 +332,7 @@ input,textarea,select{font:inherit;font-size:16px}
   <button class="mi" id="mStock"><span>📅</span>Nombre de calendriers à vendre</button>
   <button class="mi" id="mPrix"><span>💶</span>Modifier les montants rapides</button>
   <button class="mi" id="mHidden"><span>👁</span><span id="mHiddenT" style="width:auto;font-size:15px">Afficher les adresses masquées</span></button>
-  <button class="mi" id="mPrint"><span>🖨</span>Imprimer le récapitulatif</button>
+  <button class="mi" id="mPrint"><span>🖨</span>Récapitulatif PDF (imprimer / envoyer)</button>
   <button class="mi" id="mCsv"><span>📊</span>Exporter les ventes (CSV / Excel)</button>
   <button class="mi" id="mSave"><span>💾</span>Sauvegarder (fichier de secours)</button>
   <button class="mi" id="mRestore"><span>📂</span>Restaurer un fichier de sauvegarde</button>
@@ -665,7 +665,7 @@ function renderList(){
       <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
       <div><b>${s.repasser}</b><small>À repasser</small></div>
       <div><b>${s.todo}</b><small>Pas encore faites</small></div>
-    </div><button class="btn pri w" id="lPrint" style="margin:6px 0 10px">🖨 Imprimer le récapitulatif</button><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus</p>`;
+    </div><button class="btn pri w" id="lPrint" style="margin:6px 0 10px">🖨 Récapitulatif PDF (imprimer / envoyer)</button><p class="sub">${sectActive() ? "Mon secteur (" + cfg.secteur.length + " rues) · " : "Toute la commune · "}${s.tous} adresses · ${s.vendu} ventes · ${s.refus} refus</p>`;
     $("#lPrint").onclick = printRecap;
     return;
   }
@@ -1001,51 +1001,135 @@ async function shareOrDownload(name, content, type){
   return true;
 }
 const stamp = () => new Date().toISOString().slice(0,10);
-/* ---------- Impression du récapitulatif ---------- */
-function printRecap(){
-  const s = stats(), live = addrs.filter(a => !a.hidden && inSect(a)).sort(numSort);
-  const now = new Date();
-  const scope = sectActive() ? "Secteur : " + cfg.secteur.slice().sort((a,b) => a.localeCompare(b, "fr")).join(", ") : "Toute la commune";
-  // par rue
+/* ---------- Récapitulatif PDF (sans bibliothèque externe) ---------- */
+const PDF_W = {
+  r: [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584],
+  b: [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584]
+};
+const PDF_MAP = {"€":0x80,"’":0x92,"‘":0x91,"“":0x93,"”":0x94,"–":0x96,"—":0x97,"…":0x85,"œ":0x9C,"Œ":0x8C," ":0x20," ":0x20," ":0x20};
+function pdfEnc(s){ let o = ""; for(const ch of String(s)){ let c = PDF_MAP[ch] !== undefined ? PDF_MAP[ch] : ch.charCodeAt(0); if(c > 255 || (c > 126 && c < 160 && PDF_MAP[ch] === undefined)) c = 63; o += String.fromCharCode(c); } return o; }
+function pdfTxtW(s, size, bold){
+  const W = bold ? PDF_W.b : PDF_W.r; let w = 0;
+  for(const ch of String(s)){ const base = ch.normalize("NFD")[0]; const c = base.charCodeAt(0); w += (c >= 32 && c <= 126) ? W[c - 32] : 556; }
+  return w * size / 1000;
+}
+function pdfFit(s, size, bold, max){ s = String(s); if(pdfTxtW(s, size, bold) <= max) return s; while(s.length > 1 && pdfTxtW(s + "…", size, bold) > max) s = s.slice(0, -1); return s + "…"; }
+function makePdf(){
+  const PW = 595.28, PH = 841.89, M = 40;
+  const pages = []; let cur = null, y = 0;
+  const f = n => (Math.round(n * 100) / 100).toString();
+  const esc = s => pdfEnc(s).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const api = {
+    M, PW, PH, W: PW - 2*M,
+    get y(){ return y; }, set y(v){ y = v; },
+    page(){ cur = []; pages.push(cur); y = M; },
+    text(x, yy, s, size = 10, bold = false, align = "left", gray = 0){
+      let w = pdfTxtW(s, size, bold), xx = align === "right" ? x - w : align === "center" ? x - w/2 : x;
+      cur.push(`${gray} g BT /${bold ? "F2" : "F1"} ${size} Tf ${f(xx)} ${f(PH - yy)} Td (${esc(s)}) Tj ET 0 g`);
+    },
+    line(x1, y1, x2, y2, w = .5, gray = .6){ cur.push(`${gray} G ${w} w ${f(x1)} ${f(PH-y1)} m ${f(x2)} ${f(PH-y2)} l S 0 G`); },
+    rect(x, yy, w, h, fill = null, stroke = null){
+      if(fill !== null) cur.push(`${fill} g ${f(x)} ${f(PH-yy-h)} ${f(w)} ${f(h)} re f 0 g`);
+      if(stroke !== null) cur.push(`${stroke} G .5 w ${f(x)} ${f(PH-yy-h)} ${f(w)} ${f(h)} re S 0 G`);
+    },
+    need(h){ if(y + h > PH - M - 14){ api.page(); return true; } return false; },
+    build(footer){
+      pages.forEach((p, i) => { cur = p; footer && footer(i + 1, pages.length); });
+      let out = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"; const offs = [];
+      const obj = (n, body) => { offs[n] = out.length; out += n + " 0 obj\n" + body + "\nendobj\n"; };
+      const n0 = 5, kids = pages.map((_, i) => (n0 + 2*i) + " 0 R").join(" ");
+      obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+      obj(2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`);
+      obj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+      obj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+      pages.forEach((p, i) => {
+        const c = p.join("\n");
+        obj(n0 + 2*i, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${n0 + 2*i + 1} 0 R >>`);
+        obj(n0 + 2*i + 1, `<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
+      });
+      const total = n0 + 2*pages.length, xref = out.length;
+      out += "xref\n0 " + total + "\n0000000000 65535 f \n";
+      for(let i = 1; i < total; i++) out += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+      out += `trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+      const bytes = new Uint8Array(out.length); for(let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+      return bytes;
+    }
+  };
+  api.page();
+  return api;
+}
+function pdfTable(d, title, cols, rows, foot){
+  const fs = 8.5, rh = 15, pad = 3, x0 = d.M;
+  const head = () => {
+    d.rect(x0, d.y, d.W, rh, .9, .6);
+    let x = x0; cols.forEach(c => { d.text(c.a === "r" ? x + c.w - pad : x + pad, d.y + 10.5, pdfFit(c.t, fs, true, c.w - 2*pad), fs, true, c.a === "r" ? "right" : "left"); x += c.w; });
+    d.y += rh;
+  };
+  const row = (r, bold, fill) => {
+    if(d.need(rh)){ d.text(x0, d.y + 10, title + " (suite)", 10, true); d.y += 16; head(); }
+    if(fill !== undefined) d.rect(x0, d.y, d.W, rh, fill);
+    let x = x0; cols.forEach((c, i) => { const v = r[i] == null ? "" : String(r[i]); d.text(c.a === "r" ? x + c.w - pad : x + pad, d.y + 10.5, pdfFit(v, fs, bold, c.w - 2*pad), fs, bold, c.a === "r" ? "right" : "left"); x += c.w; });
+    d.y += rh; d.line(x0, d.y, x0 + d.W, d.y, .4, .75);
+  };
+  d.need(16 + rh*3); d.y += 8;
+  d.text(x0, d.y + 11, title, 12.5, true); d.y += 15; d.line(x0, d.y, x0 + d.W, d.y, 1.2, 0); d.y += 4;
+  head();
+  if(!rows.length) row(["Aucune"].concat(cols.slice(1).map(() => "")));
+  rows.forEach((r, i) => row(r, false, i % 2 ? .97 : undefined));
+  if(foot) row(foot, true, .93);
+}
+function recapPdf(){
+  const s = stats(), live = addrs.filter(a => !a.hidden && inSect(a)).sort(numSort), now = new Date();
+  const d = makePdf();
+  d.text(d.M, d.y + 16, "Vente de calendriers — Pasly", 19, true); d.y += 26;
+  d.text(d.M, d.y + 10, "Récapitulatif édité le " + now.toLocaleDateString("fr-FR", {weekday:"long", day:"numeric", month:"long", year:"numeric"}) + " à " + now.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"}), 9.5, false, "left", .3); d.y += 13;
+  const scope = sectActive() ? "Secteur (" + cfg.secteur.length + " rues) : " + cfg.secteur.slice().sort((a,b) => a.localeCompare(b, "fr")).join(", ") : "Toute la commune";
+  // portée, sur plusieurs lignes si besoin
+  let line = "", lines = [];
+  scope.split(" ").forEach(w => { const t = line ? line + " " + w : w; if(pdfTxtW(t, 9, false) > d.W){ lines.push(line); line = w; } else line = t; });
+  if(line) lines.push(line);
+  lines.slice(0, 6).forEach(l => { d.text(d.M, d.y + 10, l, 9, false, "left", .3); d.y += 11.5; });
+  d.y += 8;
+  const kpi = [
+    [eur(s.total), "Total encaissé"], [eur(s.modes.especes), "Espèces"], [eur(s.modes.cheque), "Chèques"], [eur(s.modes.cb), "Autre"],
+    [calSold() + " / " + cfg.stock, "Calendriers vendus (reste " + (cfg.stock - calSold()) + ")"], [String(s.vendu), "Ventes"], [s.vendu ? eur(s.total / s.vendu) : "—", "Moyenne par vente"], [String(s.tous), "Adresses"],
+    [String(s.repasser), "À repasser"], [String(s.refus), "Refus"], [String(s.todo), "Non visitées"], [(s.tous ? Math.round(100 * (s.vendu + s.refus) / s.tous) : 0) + " %", "Avancement"]
+  ];
+  const gw = (d.W - 3*8) / 4, gh = 38;
+  kpi.forEach((k, i) => {
+    const cx = d.M + (i % 4) * (gw + 8), cy = d.y + Math.floor(i / 4) * (gh + 8);
+    d.rect(cx, cy, gw, gh, i === 0 ? .92 : .97, .7);
+    d.text(cx + 7, cy + 17, k[0], 13, true);
+    d.text(cx + 7, cy + 30, pdfFit(k[1], 8, false, gw - 12), 8, false, "left", .35);
+  });
+  d.y += 3 * (gh + 8) + 4;
+
   const rues = {};
   live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, vendu:0, repasser:0, refus:0, todo:0, cal:0, eur:0}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
-  const rueRows = Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n]; return `<tr><td>${esc(n)}</td><td class="n">${r.n}</td><td class="n">${r.vendu}</td><td class="n">${r.cal}</td><td class="n">${r.repasser}</td><td class="n">${r.refus}</td><td class="n">${r.todo}</td><td class="n">${eur(r.eur)}</td></tr>`; }).join("");
-  const ventes = live.filter(a => statusOf(a.id) === "vendu");
-  const venteRows = ventes.map(a => { const v = visits[a.id]; return `<tr><td>${esc(a.rue)}</td><td>${esc(a.num)}</td><td class="n">${v.nb || 1}</td><td>${esc(v.calNum || "")}</td><td>${MODES[v.mode || "especes"]}</td><td>${fmtDate(v.t)}</td><td class="n">${eur(v.montant)}</td></tr>`; }).join("");
-  const rep = live.filter(a => statusOf(a.id) === "repasser");
-  const repRows = rep.map(a => { const v = visits[a.id]; return `<tr><td>${esc(a.rue)}</td><td>${esc(a.num)}</td><td>${esc(v.note || "")}</td><td class="n">${(v.hist || []).length}</td><td>${fmtDate(v.t)}</td></tr>`; }).join("");
+  const W = d.W;
+  pdfTable(d, "Par rue", [{t:"Rue", w:W-7*52}, {t:"Adr.", w:52, a:"r"}, {t:"Ventes", w:52, a:"r"}, {t:"Cal.", w:52, a:"r"}, {t:"À rep.", w:52, a:"r"}, {t:"Refus", w:52, a:"r"}, {t:"Restant", w:52, a:"r"}, {t:"Montant", w:52, a:"r"}],
+    Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n]; return [n, r.n, r.vendu, r.cal, r.repasser, r.refus, r.todo, eur(r.eur)]; }),
+    ["Total", s.tous, s.vendu, s.cal, s.repasser, s.refus, s.todo, eur(s.total)]);
 
-  $("#print").innerHTML = `
-    <h1>Vente de calendriers — Pasly</h1>
-    <div class="meta">Récapitulatif édité le ${now.toLocaleDateString("fr-FR", {weekday:"long", day:"numeric", month:"long", year:"numeric"})} à ${now.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"})}<br>${esc(scope)}</div>
-    <div class="kpi">
-      <div><b>${eur(s.total)}</b><small>Total encaissé</small></div>
-      <div><b>${eur(s.modes.especes)}</b><small>Espèces</small></div>
-      <div><b>${eur(s.modes.cheque)}</b><small>Chèques</small></div>
-      <div><b>${eur(s.modes.cb)}</b><small>Autre</small></div>
-      <div><b>${calSold()} / ${cfg.stock}</b><small>Calendriers vendus (reste ${cfg.stock - calSold()})</small></div>
-      <div><b>${s.vendu}</b><small>Ventes</small></div>
-      <div><b>${s.vendu ? eur(s.total / s.vendu) : "—"}</b><small>Moyenne par vente</small></div>
-      <div><b>${s.tous}</b><small>Adresses</small></div>
-      <div><b>${s.repasser}</b><small>À repasser</small></div>
-      <div><b>${s.refus}</b><small>Refus</small></div>
-      <div><b>${s.todo}</b><small>Non visitées</small></div>
-      <div><b>${s.tous ? Math.round(100 * (s.vendu + s.refus) / s.tous) : 0} %</b><small>Avancement</small></div>
-    </div>
-    <h2>Par rue</h2>
-    <table><thead><tr><th>Rue</th><th class="n">Adr.</th><th class="n">Ventes</th><th class="n">Cal.</th><th class="n">À rep.</th><th class="n">Refus</th><th class="n">Restant</th><th class="n">Montant</th></tr></thead>
-    <tbody>${rueRows || `<tr><td colspan="8">Aucune adresse</td></tr>`}</tbody>
-    <tfoot><tr><td>Total</td><td class="n">${s.tous}</td><td class="n">${s.vendu}</td><td class="n">${s.cal}</td><td class="n">${s.repasser}</td><td class="n">${s.refus}</td><td class="n">${s.todo}</td><td class="n">${eur(s.total)}</td></tr></tfoot></table>
-    <h2>Détail des ventes (${ventes.length})</h2>
-    <table><thead><tr><th>Rue</th><th>N°</th><th class="n">Cal.</th><th>N° cal.</th><th>Paiement</th><th>Date</th><th class="n">Montant</th></tr></thead>
-    <tbody>${venteRows || `<tr><td colspan="7">Aucune vente</td></tr>`}</tbody>
-    <tfoot><tr><td colspan="6">Total</td><td class="n">${eur(s.total)}</td></tr></tfoot></table>
-    <h2>Maisons à repasser (${rep.length})</h2>
-    <table><thead><tr><th>Rue</th><th>N°</th><th>Note</th><th class="n">Passages</th><th>Dernier passage</th></tr></thead>
-    <tbody>${repRows || `<tr><td colspan="5">Aucune</td></tr>`}</tbody></table>
-    <div class="sign"><div>Remis par :</div><div>Reçu par :</div></div>`;
+  const ventes = live.filter(a => statusOf(a.id) === "vendu");
+  pdfTable(d, "Détail des ventes (" + ventes.length + ")", [{t:"Rue", w:W-40-36-62-60-82-62}, {t:"N°", w:40}, {t:"Cal.", w:36, a:"r"}, {t:"N° cal.", w:62}, {t:"Paiement", w:60}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
+    ventes.map(a => { const v = visits[a.id]; return [a.rue, a.num, v.nb || 1, v.calNum || "", MODES[v.mode || "especes"], fmtDate(v.t), eur(v.montant)]; }),
+    ["Total", "", s.cal, "", "", "", eur(s.total)]);
+
+  const rep = live.filter(a => statusOf(a.id) === "repasser");
+  pdfTable(d, "Maisons à repasser (" + rep.length + ")", [{t:"Rue", w:W-40-160-52-82}, {t:"N°", w:40}, {t:"Note", w:160}, {t:"Passages", w:52, a:"r"}, {t:"Dernier passage", w:82}],
+    rep.map(a => { const v = visits[a.id]; return [a.rue, a.num, v.note || "", (v.hist || []).length, fmtDate(v.t)]; }));
+
+  d.need(70); d.y += 30;
+  const hw = (d.W - 30) / 2;
+  [["Remis par :", d.M], ["Reçu par :", d.M + hw + 30]].forEach(([t, x]) => { d.line(x, d.y, x + hw, d.y, .8, 0); d.text(x, d.y + 12, t, 10); });
+  return d.build((n, tot) => d.text(d.PW - d.M, d.PH - 22, "Calendriers Pasly — page " + n + " / " + tot, 8, false, "right", .45));
+}
+async function printRecap(){
   closeSheets();
-  setTimeout(() => window.print(), 300);
+  let bytes;
+  try{ bytes = recapPdf(); }catch(e){ toast("Erreur lors de la création du PDF"); return; }
+  await shareOrDownload("recapitulatif-calendriers-" + stamp() + ".pdf", bytes, "application/pdf");
 }
 $("#mPrint").onclick = printRecap;
 
