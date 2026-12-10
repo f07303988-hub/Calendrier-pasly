@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-06-horsligne";
+const APP_VERSION = "2026-12-10-audit";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -643,6 +643,8 @@ function renderLines(){
     for(let j = i + 1; j < nb; j++){ n = nextNum(n); if(!n || lines[j].n) break; lines[j].n = n; B.querySelectorAll(".cn")[j].value = n; }
     hvRefresh();
   });
+  // un numéro ou prix prérempli est sélectionné : taper le remplace au lieu de s'y ajouter
+  B.querySelectorAll(".cn, .cp").forEach(inp => inp.onfocus = () => setTimeout(() => { try{ inp.select(); }catch(e){} }, 0));
   B.querySelectorAll(".cp").forEach(inp => inp.oninput = () => { updTot(); if(vMode && linesTotal().any) hvStatus = "vendu"; hvRefresh(); });
   updTot();
 }
@@ -741,8 +743,13 @@ function setVendu(m, st){
   if(multi()){ syncLines(); det = lines.slice(0, nb).map(l => off ? {n: cleanCalNum(l.n)} : {n: cleanCalNum(l.n), p: pNum(l.p)}); if(!off && det.some(d => !(d.p > 0))) det = det.map(d => ({n: d.n})); if(det.every(d => !d.n && !d.p)) det = null; }
   // même n° de calendrier déjà noté ailleurs ?
   let dupMsg = "";
-  if(calNum){ const mine = calTokens(calNum); for(const k in visits){ if(k === selId) continue; const v = visits[k]; if((v.status !== "vendu" && v.status !== "offert") || !v.calNum) continue; const hit = calTokens(v.calNum).find(x => mine.includes(x)); if(hit){ const o = addrs.find(x => x.id === k); dupMsg = "⚠️ N° " + hit + " déjà noté" + (o ? " au " + o.num + " " + o.rue : ""); break; } } }
-  record(st, off ? {montant: 0, nb, calNum, det} : {montant: Math.round(m*100)/100, nb, mode: curMode, calNum, det}, (off ? "🎁 " : "✅ ") + (a ? a.num + " " + a.rue + " : " : "") + (off ? nb + " calendrier" + (nb > 1 ? "s" : "") + " offert" + (nb > 1 ? "s" : "") : eur(m) + " " + MODES[curMode].toLowerCase()) + (calNum ? " · n° " + calNum : "") + (cfg.stock ? " · reste " + rest + " cal." : ""));
+  if(calNum){
+    const mine = calList(calNum).map(x => String(+x));
+    const twice = mine.find((x, i) => mine.indexOf(x) !== i);
+    if(twice) dupMsg = "⚠️ N° " + twice + " saisi deux fois dans cette vente";
+    else for(const k in visits){ if(k === selId) continue; const v = visits[k]; if((v.status !== "vendu" && v.status !== "offert") || !v.calNum) continue; const hit = calList(v.calNum).map(x => String(+x)).find(x => mine.includes(x)); if(hit){ const o = addrs.find(x => x.id === k); dupMsg = "⚠️ N° " + hit + " déjà noté" + (o ? (o.free ? " (" + freeLabel(o) + ")" : " au " + o.num + " " + o.rue) : ""); break; } }
+  }
+  record(st, off ? {montant: 0, nb, calNum, det} : {montant: Math.round(m*100)/100, nb, mode: curMode, calNum, det}, (off ? "🎁 " : "✅ ") + (a ? (a.free ? freeLabel(a) : a.num + " " + a.rue) + " : " : "") + (off ? nb + " calendrier" + (nb > 1 ? "s" : "") + " offert" + (nb > 1 ? "s" : "") : eur(m) + " " + MODES[curMode].toLowerCase()) + (calNum ? " · n° " + calNum : "") + (cfg.stock ? " · reste " + rest + " cal." : ""));
   if(dupMsg) setTimeout(() => toast(dupMsg), 400);
   const dl = dupMsg ? 2800 : 1200;
   if(cfg.stock && rest <= 0) setTimeout(() => toast(rest === 0 ? "🎉 Tous les calendriers sont partis !" : "⚠️ Stock dépassé de " + (-rest) + " calendrier" + (rest < -1 ? "s" : "")), dl);
@@ -819,14 +826,22 @@ function renderList(){
     html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, v.status === "offert" ? "🎁 Offert" : eur(v.montant), (v.status === "offert" ? "Offert" : MODES[v.mode||"especes"]) + " · " + (v.nb||1) + " cal." + (v.calNum ? " n° " + v.calNum : "") + " · " + fmtDate(v.t)); }).join("") : `<div class="empty">Pas encore de vente</div>`;
   } else {
     const rues = {};
-    live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, eur:0, first:a}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu") r.eur += +visits[a.id].montant || 0; });
+    live.forEach(a => { const key = a.free ? FREE_RUE : a.rue; const r = rues[key] = rues[key] || {n:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, eur:0, first:a}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu") r.eur += +visits[a.id].montant || 0; });
     html = Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n];
       const seg = k => `<i style="width:${100*r[k]/r.n}%;background:${COL[k]}"></i>`;
+      if(n === FREE_RUE) return `<button class="item"><span class="t"><b>🛒 Ventes hors adresse</b><small>${r.vendu} vente${r.vendu>1?"s":""}${r.offert ? " · " + r.offert + " offert" + (r.offert>1?"s":"") : ""}</small></span><span class="r">${eur(r.eur)}</span></button>`;
       return `<button class="item" data-rue="${esc(n)}"><span class="t"><b>${esc(n)}</b><small>${r.vendu + r.refus + r.vacant + r.offert}/${r.n} faites · ${r.repasser} à repasser${r.vacant ? " · " + r.vacant + " vacant" + (r.vacant>1?"s":"") : ""} · ${r.todo} restantes</small><div class="bar">${seg("vendu")}${seg("repasser")}${seg("refus")}${seg("vacant")}${seg("offert")}</div></span><span class="r">${eur(r.eur)}</span></button>`; }).join("") || `<div class="empty">Aucune adresse</div>`;
   }
   B.innerHTML = html;
-  B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
+  B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => goAddr(b.dataset.id));
   B.querySelectorAll("[data-rue]").forEach(b => b.onclick = () => { const pts = live.filter(a => a.rue === b.dataset.rue && !a.free).map(a => [a.lat, a.lon]); closeSheets(); if(pts.length) map.fitBounds(pts, {padding:[60,60], maxZoom:19}); });
+}
+// ouvre une fiche depuis une liste (pas de déplacement de carte pour une vente hors adresse)
+function goAddr(id){
+  const a = addrs.find(x => x.id === id); if(!a) return;
+  closeSheets();
+  if(a.free){ openHouse(a.id); return; }
+  map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350);
 }
 /* ---------- Caisse (à remettre en fin de campagne) ---------- */
 const BILLETS = [["b50", 50, "Billets de 50 €"], ["b20", 20, "Billets de 20 €"], ["b10", 10, "Billets de 10 €"], ["b5", 5, "Billets de 5 €"], ["p2", 2, "Pièces de 2 €"], ["p1", 1, "Pièces de 1 €"]];
@@ -894,7 +909,7 @@ function renderCaisse(B){
     renderCaisseRes();
   });
   $("#cClear").onclick = () => { cfg.billet = {}; save(K.cfg, cfg); renderCaisse(B); };
-  B.querySelectorAll("[data-id]").forEach(x => x.onclick = () => { const a = addrs.find(y => y.id === x.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
+  B.querySelectorAll("[data-id]").forEach(x => x.onclick = () => goAddr(x.dataset.id));
   renderCaisseRes();
 }
 
@@ -1042,7 +1057,7 @@ function streetScore(spoken, rue){
   return sc;
 }
 function bestStreet(spoken){
-  const rues = Array.from(new Set(addrs.filter(a => !a.hidden).map(a => a.rue)));
+  const rues = Array.from(new Set(addrs.filter(a => !a.hidden && !a.free).map(a => a.rue)));
   let best = null, bs = 0;
   rues.forEach(r => { let s = streetScore(spoken, r); if(sectActive() && cfg.secteur.includes(r)) s += 0.04; if(s > bs){ bs = s; best = r; } });
   return bs >= 0.5 ? {rue: best, score: bs} : null;
@@ -1374,7 +1389,7 @@ function recapPdf(){
   d.y += Math.ceil(kpi.length / 4) * (gh + 8) + 4;
 
   const rues = {};
-  live.forEach(a => { const r = rues[a.rue] = rues[a.rue] || {n:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, todo:0, cal:0, off:0, eur:0}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "offert") r.off += +visits[a.id].nb || 1; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
+  live.forEach(a => { const key = a.free ? FREE_RUE : a.rue; const r = rues[key] = rues[key] || {n:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, todo:0, cal:0, off:0, eur:0}; if(!a.free) r.n++; const st = statusOf(a.id); r[st]++; if(st === "offert") r.off += +visits[a.id].nb || 1; if(st === "vendu"){ r.eur += +visits[a.id].montant || 0; r.cal += +visits[a.id].nb || 1; } });
   const W = d.W;
   pdfTable(d, "Par rue", [{t:"Rue", w:W-8*42-56}, {t:"Adr.", w:42, a:"r"}, {t:"Ventes", w:42, a:"r"}, {t:"Cal.", w:42, a:"r"}, {t:"Offerts", w:42, a:"r"}, {t:"À rep.", w:42, a:"r"}, {t:"Refus", w:42, a:"r"}, {t:"Vacants", w:42, a:"r"}, {t:"Restant", w:42, a:"r"}, {t:"Montant", w:56, a:"r"}],
     Object.keys(rues).sort((a,b) => a.localeCompare(b, "fr")).map(n => { const r = rues[n]; return [n, r.n, r.vendu, r.cal, r.off, r.repasser, r.refus, r.vacant, r.todo, eur(r.eur)]; }),
@@ -1437,6 +1452,8 @@ $("#fRestore").onchange = async e => {
     if(!r) return;
     autoSnap("Avant restauration d'un fichier", true);
     addrs = d.addrs; visits = d.visits || {}; cfg = Object.assign(cfg, d.cfg || {});
+    if(!Array.isArray(cfg.prix) || !cfg.prix.length) cfg.prix = [5,10,15,20];
+    if(!Array.isArray(cfg.secteur)) cfg.secteur = [];
     save(K.addr, addrs); save(K.visits, visits); save(K.cfg, cfg);
     closeSheets(); drawAll(); updateStats(); toast("Sauvegarde restaurée");
   }catch(err){ toast("Fichier de sauvegarde invalide"); }
@@ -1712,7 +1729,7 @@ if("serviceWorker" in navigator){ window.addEventListener("load", () => { naviga
 window.addEventListener("offline", () => toast("📶 Hors connexion : tes saisies restent enregistrées sur le téléphone"));
 window.addEventListener("online", () => toast("📶 Connexion retrouvée"));
 function tilesFor(){
-  const pts = addrs.filter(a => !a.hidden && inSect(a));
+  const pts = addrs.filter(a => !a.hidden && !a.free && inSect(a) && isFinite(a.lat) && isFinite(a.lon) && a.lat !== null);
   if(!pts.length) return null;
   let s = 90, n = -90, w = 180, e = -180;
   pts.forEach(a => { s = Math.min(s, a.lat); n = Math.max(n, a.lat); w = Math.min(w, a.lon); e = Math.max(e, a.lon); });
