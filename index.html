@@ -94,6 +94,10 @@ input,textarea,select{font:inherit;font-size:16px}
 .amt{padding:14px 0;border-radius:12px;background:#e8f5e9;color:var(--ok);font-weight:800;font-size:18px;border:2px solid transparent}
 .amt:active{transform:scale(.96)}
 .amt.cur{border-color:var(--ok)}
+.cl{display:grid;grid-template-columns:50px 1fr 96px;gap:8px;align-items:center;margin-top:6px}
+.cl b{font-size:14px;color:var(--mut,#667);white-space:nowrap}
+.cl .inp{padding-top:10px;padding-bottom:10px}
+.cltot{margin-top:6px;text-align:right;font-weight:700}
 .seg{display:flex;background:#eef1f4;border-radius:10px;padding:3px}
 .seg button{flex:1;padding:9px 4px;border-radius:8px;font-size:14px;font-weight:600;color:var(--mut)}
 .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
@@ -248,7 +252,7 @@ input,textarea,select{font:inherit;font-size:16px}
     </div>
   </div>
 
-  <div class="lbl">Vendu — touche le montant pour valider</div>
+  <div class="lbl" id="venduLbl">Vendu — touche le montant pour valider</div>
   <div class="seg" id="mode">
     <button data-m="especes" class="on">💶 Espèces</button>
     <button data-m="cheque">🧾 Chèque</button>
@@ -258,10 +262,11 @@ input,textarea,select{font:inherit;font-size:16px}
     <span class="sub">Calendriers</span>
     <div class="step"><button id="nbM">−</button><span id="nb">1</span><button id="nbP">+</button></div>
   </div>
-  <div class="rowf" style="margin-top:8px">
+  <div class="rowf" style="margin-top:8px" id="calRow">
     <span class="sub" style="white-space:nowrap">N° calendrier</span>
     <input class="inp" id="calNum" inputmode="decimal" autocomplete="off" placeholder="ex. 45 (ou 45, 46)">
   </div>
+  <div id="calLines"></div>
   <div class="grid" id="amts" style="margin-top:8px"></div>
   <div class="rowf" style="margin-top:8px">
     <input class="inp" id="amtOther" inputmode="decimal" autocomplete="off" placeholder="Autre montant (€)">
@@ -561,8 +566,60 @@ $$(".sheet").forEach(sh => {
 
 /* ---------- Fiche maison ---------- */
 let nb = 1, curMode = cfg.mode || "especes";
+/* plusieurs calendriers : une ligne (n° + prix) par calendrier */
+let lines = [];
+function multi(){ return nb > 1; }
+function pNum(x){ const n = parseFloat(String(x||"").replace(",", ".")); return n > 0 ? Math.round(n*100)/100 : 0; }
+function syncLines(){ $$("#calLines .cl").forEach((r, i) => { if(!lines[i]) lines[i] = {n:"", p:""}; lines[i].n = r.querySelector(".cn").value.trim(); lines[i].p = r.querySelector(".cp").value.trim(); }); }
+function linesTotal(){ syncLines(); const L = lines.slice(0, nb); const prix = L.map(l => pNum(l.p)); return {total: Math.round(prix.reduce((a,b) => a+b, 0)*100)/100, any: prix.some(x => x > 0), missing: prix.findIndex(x => !(x > 0))}; }
+function linesCalNum(){ syncLines(); return lines.slice(0, nb).map(l => cleanCalNum(l.n)).filter(Boolean).join(", "); }
+function curCalNum(){ return multi() ? linesCalNum() : cleanCalNum($("#calNum").value); }
+function linesFrom(calNum, det, montant, n){
+  if(det && det.length){ lines = det.map(d => ({n: d.n || "", p: d.p ? String(d.p) : ""})); return; }
+  const tk = calTokens(calNum), each = n > 0 && montant > 0 ? Math.round(montant / n * 100) / 100 : 0;
+  lines = []; for(let i = 0; i < n; i++) lines.push({n: tk[i] || "", p: each && Math.abs(each * n - montant) < 0.01 ? String(each) : ""});
+}
+function nextNum(x){ const m = String(x||"").match(/^(\d+)$/); return m ? String(+m[1] + 1) : ""; }
+function renderLines(){
+  const multiOn = multi();
+  $("#calRow").style.display = multiOn ? "none" : "";
+  $("#venduLbl").textContent = multiOn ? "Vendu — n° et prix de chaque calendrier" : "Vendu — touche le montant pour valider";
+  $("#amtOther").placeholder = multiOn ? "ou total (€)" : "Autre montant (€)";
+  const B = $("#calLines");
+  if(!multiOn){ B.innerHTML = ""; $("#amtOk").textContent = "Valider"; return; }
+  while(lines.length < nb) lines.push({n:"", p:""});
+  const lc = lastCalNum();
+  B.innerHTML = lines.slice(0, nb).map((l, i) => `<div class="cl"><b>Cal. ${i+1}</b><input class="inp cn" inputmode="numeric" autocomplete="off" placeholder="${i === 0 ? (lc ? "dernier : " + lc : "N°") : "N°"}" value="${esc(l.n)}"><input class="inp cp" inputmode="decimal" autocomplete="off" placeholder="Prix €" value="${esc(l.p)}"></div>`).join("") + `<div class="cltot sub" id="clTot"></div>`;
+  B.querySelectorAll(".cn").forEach((inp, i) => inp.onchange = () => {
+    // numéros suivis : remplit les lignes suivantes encore vides
+    syncLines(); let n = lines[i].n;
+    for(let j = i + 1; j < nb; j++){ n = nextNum(n); if(!n || lines[j].n) break; lines[j].n = n; B.querySelectorAll(".cn")[j].value = n; }
+    hvRefresh();
+  });
+  B.querySelectorAll(".cp").forEach(inp => inp.oninput = () => { updTot(); if(vMode && linesTotal().any) hvStatus = "vendu"; hvRefresh(); });
+  updTot();
+}
+function updTot(){
+  if(!multi()) return;
+  const t = linesTotal();
+  $("#clTot").textContent = t.any ? "Total : " + eur(t.total) + (t.missing >= 0 ? " (prix manquant cal. " + (t.missing+1) + ")" : "") : "";
+  $("#amtOk").textContent = t.any && t.missing < 0 ? "Valider " + eur(t.total) : "Valider";
+}
 function renderAmts(){
   const v = selId && visits[selId];
+  if(multi()){
+    // montants rapides = prix d'UN calendrier : remplit la première ligne sans prix
+    $("#amts").innerHTML = cfg.prix.map(p => `<button class="amt" data-p="${p}">${eur(p)}</button>`).join("");
+    $$("#amts .amt").forEach(b => b.onclick = () => {
+      syncLines(); const ps = $$("#calLines .cp");
+      let i = lines.slice(0, nb).findIndex(l => !(pNum(l.p) > 0));
+      if(i < 0){ ps.forEach((x, j) => { x.value = b.dataset.p; lines[j].p = b.dataset.p; }); }
+      else { ps[i].value = b.dataset.p; lines[i].p = b.dataset.p; }
+      if(vMode) hvStatus = "vendu";
+      updTot(); hvRefresh();
+    });
+    return;
+  }
   const cur = vMode ? (hvStatus === "vendu" ? hvAmt() : -1) : (v && v.status === "vendu" ? +v.montant : -1);
   $("#amts").innerHTML = cfg.prix.map(p => `<button class="amt${cur === p*nb ? " cur":""}" data-p="${p}">${eur(p*nb)}</button>`).join("");
   $$("#amts .amt").forEach(b => b.onclick = () => {
@@ -572,8 +629,14 @@ function renderAmts(){
 }
 function setMode(m){ curMode = m; cfg.mode = m; save(K.cfg, cfg); $$("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); hvRefresh(); }
 $$("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
-$("#nbM").onclick = () => { nb = Math.max(1, nb-1); $("#nb").textContent = nb; renderAmts(); hvRefresh(); };
-$("#nbP").onclick = () => { nb = Math.min(20, nb+1); $("#nb").textContent = nb; renderAmts(); hvRefresh(); };
+function setNb(n){
+  syncLines(); const was = nb; nb = n; $("#nb").textContent = nb;
+  if(was === 1 && nb > 1){ const tk = calTokens($("#calNum").value); if(tk.length && !lines.some(l => l.n)) tk.forEach((t, i) => { if(!lines[i]) lines[i] = {n:"", p:""}; lines[i].n = t; }); }
+  if(was > 1 && nb === 1){ syncLines(); if(lines[0] && lines[0].n) $("#calNum").value = lines[0].n; }
+  renderLines(); renderAmts(); hvRefresh();
+}
+$("#nbM").onclick = () => setNb(Math.max(1, nb-1));
+$("#nbP").onclick = () => setNb(Math.min(20, nb+1));
 $$("#qn button").forEach(b => b.onclick = () => { $("#note").value = b.textContent; if(vMode && !hvStatus) hvStatus = "repasser"; hvRefresh(); });
 $("#note").oninput = () => hvRefresh();
 $("#calNum").oninput = () => hvRefresh();
@@ -593,11 +656,12 @@ function openHouse(id){
   $("#amtOther").value = "";
   $("#calNum").value = v && v.calNum ? v.calNum : "";
   const lc = lastCalNum(); $("#calNum").placeholder = lc ? "dernier noté : " + lc : "ex. 45 (ou 45, 46)";
+  linesFrom(v && v.calNum, v && v.det, v && v.status === "vendu" ? +v.montant : 0, nb);
   $("#note").value = v && v.note ? v.note : "";
   const h = (v && v.hist) || [];
   $("#hHist").innerHTML = h.length ? "Passages : " + h.slice().reverse().map(x => `${fmtDate(x.t)} — ${LIB[x.s]}${x.m ? " " + eur(x.m) : ""}${x.c ? " · n° " + esc(x.c) : ""}`).join("<br>") : "";
   $("#bHide").textContent = a.hidden ? "Ré-afficher cette adresse" : (a.manual ? "Supprimer cette maison" : "Masquer (pas d'habitation)");
-  renderAmts();
+  renderLines(); renderAmts();
   showSheet("#sHouse");
 }
 function record(status, extra, msg){
@@ -606,6 +670,7 @@ function record(status, extra, msg){
   const old = visits[selId] || {};
   const hist = (old.hist || []).concat([{t: Date.now(), s: status, m: extra && extra.montant || 0, c: extra && extra.calNum || ""}]);
   visits[selId] = Object.assign({status, note: $("#note").value.trim(), t: Date.now(), hist}, extra || {});
+  if(!visits[selId].det) delete visits[selId].det;
   save(K.visits, visits);
   const id = selId; lastDone = id; closeSheets(); refreshMarker(id); updateStats();
   if(navigator.vibrate) navigator.vibrate(30);
@@ -619,18 +684,26 @@ function setVendu(m, st){
   const prev = visits[selId] && (visits[selId].status === "vendu" || visits[selId].status === "offert") ? (+visits[selId].nb || 1) : 0;
   const rest = (+cfg.stock || 0) - calSold() + prev - nb;
   const a = addrs.find(x => x.id === selId);
-  const calNum = cleanCalNum($("#calNum").value);
+  const calNum = curCalNum();
+  let det = null;
+  if(multi()){ syncLines(); det = lines.slice(0, nb).map(l => off ? {n: cleanCalNum(l.n)} : {n: cleanCalNum(l.n), p: pNum(l.p)}); if(!off && det.some(d => !(d.p > 0))) det = det.map(d => ({n: d.n})); if(det.every(d => !d.n && !d.p)) det = null; }
   // même n° de calendrier déjà noté ailleurs ?
   let dupMsg = "";
   if(calNum){ const mine = calTokens(calNum); for(const k in visits){ if(k === selId) continue; const v = visits[k]; if((v.status !== "vendu" && v.status !== "offert") || !v.calNum) continue; const hit = calTokens(v.calNum).find(x => mine.includes(x)); if(hit){ const o = addrs.find(x => x.id === k); dupMsg = "⚠️ N° " + hit + " déjà noté" + (o ? " au " + o.num + " " + o.rue : ""); break; } } }
-  record(st, off ? {montant: 0, nb, calNum} : {montant: Math.round(m*100)/100, nb, mode: curMode, calNum}, (off ? "🎁 " : "✅ ") + (a ? a.num + " " + a.rue + " : " : "") + (off ? nb + " calendrier" + (nb > 1 ? "s" : "") + " offert" + (nb > 1 ? "s" : "") : eur(m) + " " + MODES[curMode].toLowerCase()) + (calNum ? " · n° " + calNum : "") + (cfg.stock ? " · reste " + rest + " cal." : ""));
+  record(st, off ? {montant: 0, nb, calNum, det} : {montant: Math.round(m*100)/100, nb, mode: curMode, calNum, det}, (off ? "🎁 " : "✅ ") + (a ? a.num + " " + a.rue + " : " : "") + (off ? nb + " calendrier" + (nb > 1 ? "s" : "") + " offert" + (nb > 1 ? "s" : "") : eur(m) + " " + MODES[curMode].toLowerCase()) + (calNum ? " · n° " + calNum : "") + (cfg.stock ? " · reste " + rest + " cal." : ""));
   if(dupMsg) setTimeout(() => toast(dupMsg), 400);
   const dl = dupMsg ? 2800 : 1200;
   if(cfg.stock && rest <= 0) setTimeout(() => toast(rest === 0 ? "🎉 Tous les calendriers sont partis !" : "⚠️ Stock dépassé de " + (-rest) + " calendrier" + (rest < -1 ? "s" : "")), dl);
   else if(cfg.stock && rest <= 5) setTimeout(() => toast("📅 Plus que " + rest + " calendrier" + (rest > 1 ? "s" : "")), dl);
 }
 $("#bOff").onclick = () => vMode ? hvSet("offert") : setVendu(0, "offert");
-$("#amtOk").onclick = () => setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
+$("#amtOk").onclick = () => {
+  if(multi()){
+    const t = linesTotal();
+    if(t.any){ if(t.missing >= 0){ toast("Prix manquant pour le calendrier " + (t.missing+1)); return; } return setVendu(t.total); }
+  }
+  setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
+};
 function curLabel(){ const a = addrs.find(x => x.id === selId); return a ? a.num + " " + a.rue : ""; }
 $("#bRep").onclick = () => vMode ? hvSet("repasser") : record("repasser", null, "🔁 " + curLabel() + " à repasser");
 $("#bKo").onclick = () => vMode ? hvSet("refus") : record("refus", null, "✖ Refus " + curLabel());
@@ -1053,13 +1126,16 @@ function openVoice(){
   vParsed = null; vBase = ""; vRetry = 0; $("#vText").value = ""; vInfo(""); renderVoice();
   showSheet("#sVoice"); startListen();
 }
-function hvAmt(){ const x = parseFloat(String($("#amtOther").value).replace(",", ".")); return x > 0 ? Math.round(x*100)/100 : 0; }
+function hvAmt(){
+  if(multi()){ const t = linesTotal(); if(t.any) return t.missing < 0 ? t.total : 0; }
+  const x = parseFloat(String($("#amtOther").value).replace(",", ".")); return x > 0 ? Math.round(x*100)/100 : 0;
+}
 function hvSet(st){ hvStatus = st; stopListen(); renderAmts(); hvRefresh(); }
 function hvRefresh(){
   if(!vMode) return;
   const amt = hvAmt(), note = $("#note").value.trim();
   let t;
-  const cn = cleanCalNum($("#calNum").value);
+  const cn = curCalNum();
   if(hvStatus === "vendu") t = (amt > 0 ? "Vendu · " + eur(amt) + " · " + MODES[curMode] + " · " + nb + " cal." : "Vendu · montant ?") + (cn ? " · n° " + cn : " · n° ?");
   else if(hvStatus === "offert") t = "Offert · " + nb + " cal." + (cn ? " · n° " + cn : " · n° ?");
   else if(hvStatus) t = LIB[hvStatus] + (note ? " · " + note : "");
@@ -1082,6 +1158,7 @@ function goHouse(p){
   hvStatus = p.status || "";
   $("#amtOther").value = p.status === "vendu" && p.montant ? String(p.montant) : "";
   if(p.calNum) $("#calNum").value = p.calNum;
+  if(nb > 1){ linesFrom(p.calNum || "", null, 0, nb); renderLines(); } else renderLines();
   $("#hvQ").textContent = "Compris : « " + p.text + " »";
   if(!listening) $("#hvL").textContent = "";
   $("#hVoice").classList.add("show");
@@ -1276,11 +1353,11 @@ $("#mPrint").onclick = printRecap;
 $("#mCsv").onclick = () => {
   const q = s => { s = String(s == null ? "" : s); if(/^[=+\-@]/.test(s) && !/^-?\d/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const n2 = x => String(Math.round((+x || 0) * 100) / 100).replace(".", ",");
-  const rows = [["Rue","Numéro","Statut","Montant","Calendriers","N° calendrier","Paiement","Note","Dernier passage","Nb passages"]];
+  const rows = [["Rue","Numéro","Statut","Montant","Calendriers","N° calendrier","Paiement","Note","Dernier passage","Nb passages","Détail (n° : prix)"]];
   addrs.filter(a => !a.hidden && inSect(a)).sort(numSort).forEach(a => {
     const v = visits[a.id], st = v ? v.status : "todo";
     const vo = st === "vendu" || st === "offert";
-    rows.push([a.rue, a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0]);
+    rows.push([a.rue, a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0, v && v.det ? v.det.map(d => (d.n || "?") + (d.p ? " : " + n2(d.p) + " €" : "")).join(" ; ") : ""]);
   });
   const s = stats();
   rows.push([], ["TOTAL", "", "", n2(s.total), s.cal], ["Espèces", "", "", n2(s.modes.especes)], ["Chèques", "", "", n2(s.modes.cheque)], ["Autre", "", "", n2(s.modes.cb)], ["Calendriers offerts", "", "", "", s.calOff], ["Moyenne par calendrier vendu", "", "", s.cal ? n2(s.total / s.cal) : ""]);
