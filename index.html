@@ -274,6 +274,7 @@ input,textarea,select{font:inherit;font-size:16px}
     <button class="btn off" id="bOff">🎁 Offert</button>
   </div>
 
+  <div id="noSale">
   <div class="lbl">Pas de vente</div>
   <input class="inp" id="note" placeholder="Note (facultatif)">
   <div class="qn" id="qn">
@@ -283,6 +284,7 @@ input,textarea,select{font:inherit;font-size:16px}
     <button class="btn rep" id="bRep">🔁 À repasser</button>
     <button class="btn ko" id="bKo">✖ Refus</button>
     <button class="btn vac" id="bVac">🏚 Vacant</button>
+  </div>
   </div>
 
   <button class="btn ghost w" id="bAddRue" style="margin-top:12px">➕ Ajouter un numéro dans cette rue</button>
@@ -328,6 +330,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <div class="sheet" id="sMenu">
   <div class="grip"></div>
   <h2 style="margin-bottom:8px">Menu</h2>
+  <button class="mi" id="mFree"><span>🛒</span>Vente rapide hors adresse (marché, mairie…)</button>
   <button class="mi" id="mFind"><span>🔍</span>Rechercher un n° de calendrier</button>
   <button class="mi" id="mSect"><span>🗺</span>Choisir les rues de mon secteur</button>
   <button class="mi" id="mAdd"><span>➕</span>Ajouter un numéro (rue existante ou nouvelle)</button>
@@ -412,7 +415,7 @@ let visits = load(K.visits, {});
 let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true, changes:0, lastBackup:0, stock:110}, load(K.cfg, {}));
 let vMode = false, vGoing = false, hvStatus = "", lastDone = null;
 function sectActive(){ return cfg.useSect && cfg.secteur && cfg.secteur.length > 0; }
-function inSect(a){ return !sectActive() || cfg.secteur.includes(a.rue); }
+function inSect(a){ return a.free || !sectActive() || cfg.secteur.includes(a.rue); }
 
 /* ---------- Toast & modale ---------- */
 let toastT;
@@ -453,6 +456,7 @@ function makeIcon(st, num, sel){
 }
 function statusOf(id){ return visits[id] ? visits[id].status : "todo"; }
 function visible(a){
+  if(a.free) return false;
   if(a.hidden && !cfg.showHidden) return false;
   if(!inSect(a)) return false;
   return cfg.filtre === "tous" || statusOf(a.id) === cfg.filtre;
@@ -483,7 +487,7 @@ function stats(){
   const s = {tous:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, calOff:0, total:0, cal:0, modes:{especes:0, cheque:0, cb:0}};
   addrs.forEach(a => {
     if(a.hidden || !inSect(a)) return;
-    s.tous++;
+    if(!a.free) s.tous++;
     const v = visits[a.id], st = v ? v.status : "todo";
     s[st]++;
     if(st === "offert") s.calOff += +v.nb || 1;
@@ -526,7 +530,7 @@ $("#chSect").onclick = () => {
 let sectDraft = [];
 function streets(){
   const r = {};
-  addrs.forEach(a => { if(a.hidden) return; const x = r[a.rue] = r[a.rue] || {n:0, done:0}; x.n++; const st = statusOf(a.id); if(st === "vendu" || st === "refus" || st === "vacant" || st === "offert") x.done++; });
+  addrs.forEach(a => { if(a.hidden || a.free) return; const x = r[a.rue] = r[a.rue] || {n:0, done:0}; x.n++; const st = statusOf(a.id); if(st === "vendu" || st === "refus" || st === "vacant" || st === "offert") x.done++; });
   return r;
 }
 function renderSect(){
@@ -563,7 +567,27 @@ function closeSheets(keepSel){
   if(vMode){ vMode = false; $("#hVoice").classList.remove("show"); if(!vGoing) stopListen(); }
   $$(".sheet").forEach(s => s.classList.remove("open")); $("#back").style.display = "none"; openSheet = null;
   if(!keepSel && selId){ const p = selId; selId = null; refreshMarker(p); }
+  if(!keepSel) purgeFree();
 }
+// ventes rapides ouvertes puis abandonnées sans validation
+function purgeFree(){
+  const n = addrs.length;
+  addrs = addrs.filter(a => !a.free || visits[a.id] || a.id === selId);
+  if(addrs.length !== n) save(K.addr, addrs);
+}
+purgeFree();
+/* ---------- Vente rapide hors adresse ---------- */
+const FREE_RUE = "Vente hors adresse";
+$("#mFree").onclick = async () => {
+  closeSheets();
+  const lieux = Array.from(new Set(addrs.filter(a => a.free && a.lieu).map(a => a.lieu))).sort((x,y) => x.localeCompare(y, "fr"));
+  const r = await modal({title:"🛒 Vente rapide", text:"Vente faite ailleurs qu'à une adresse de la carte. Indique le lieu si tu veux (facultatif).", fields:[{k:"lieu", ph:"Lieu (ex. Marché de Noël, Mairie)", list:lieux}], ok:"Continuer"});
+  if(!r) return;
+  const lieu = r.lieu ? (lieux.find(x => norm(x) === norm(r.lieu)) || r.lieu) : "";
+  const a = {id:"free_" + Date.now(), num:"", rue: FREE_RUE + (lieu ? " — " + lieu : ""), lieu, free:true, manual:true, lat:null, lon:null};
+  addrs.push(a); save(K.addr, addrs);
+  openHouse(a.id);
+};
 $("#back").onclick = () => closeSheets();
 // glisser vers le bas pour fermer
 $$(".sheet").forEach(sh => {
@@ -654,11 +678,13 @@ function openHouse(id){
   const a = addrs.find(x => x.id === id); if(!a) return;
   const prev = selId; selId = id; if(prev) refreshMarker(prev); refreshMarker(id);
   const v = visits[id], st = v ? v.status : "todo";
-  $("#hAddr").textContent = a.num + " " + a.rue;
-  $("#hRue").textContent = (a.commune || "Pasly") + (a.manual ? " · ajoutée à la main" : "");
-  $("#bEditAddr").style.display = a.manual ? "" : "none";
+  $("#hAddr").textContent = a.free ? "🛒 " + (a.lieu || "Vente hors adresse") : a.num + " " + a.rue;
+  $("#hRue").textContent = a.free ? "Vente hors adresse" + (v && v.t ? " · " + fmtDate(v.t) : "") : (a.commune || "Pasly") + (a.manual ? " · ajoutée à la main" : "");
+  $("#bEditAddr").style.display = a.manual && !a.free ? "" : "none";
+  ["#noSale", "#bAddRue", "#bReset"].forEach(x => $(x).style.display = a.free ? "none" : "");
   $("#hState").textContent = LIB[st] + (st === "vendu" ? " · " + eur(v.montant) + " · " + MODES[v.mode||"especes"] : st === "offert" ? " · " + (v.nb || 1) + " cal." : "");
   $("#hState").style.background = COL[st];
+  $("#hState").style.display = a.free && !v ? "none" : "";
   nb = v && v.nb ? v.nb : 1; $("#nb").textContent = nb;
   setMode(v && v.mode ? v.mode : (cfg.mode || "especes"));
   $("#amtOther").value = "";
@@ -668,7 +694,7 @@ function openHouse(id){
   $("#note").value = v && v.note ? v.note : "";
   const h = (v && v.hist) || [];
   $("#hHist").innerHTML = h.length ? "Passages : " + h.slice().reverse().map(x => `${fmtDate(x.t)} — ${LIB[x.s]}${x.m ? " " + eur(x.m) : ""}${x.c ? " · n° " + esc(x.c) : ""}`).join("<br>") : "";
-  $("#bHide").textContent = a.hidden ? "Ré-afficher cette adresse" : (a.manual ? "Supprimer cette maison" : "Masquer (pas d'habitation)");
+  $("#bHide").textContent = a.free ? (v ? "Supprimer cette vente" : "Annuler") : a.hidden ? "Ré-afficher cette adresse" : (a.manual ? "Supprimer cette maison" : "Masquer (pas d'habitation)");
   renderLines(); renderAmts();
   showSheet("#sHouse");
 }
@@ -680,7 +706,7 @@ function record(status, extra, msg){
   visits[selId] = Object.assign({status, note: $("#note").value.trim(), t: Date.now(), hist}, extra || {});
   if(!visits[selId].det) delete visits[selId].det;
   save(K.visits, visits);
-  const id = selId; lastDone = id; closeSheets(); refreshMarker(id); updateStats();
+  const id = selId; if(!(addrs.find(x => x.id === id) || {}).free) lastDone = id; closeSheets(); refreshMarker(id); updateStats();
   if(navigator.vibrate) navigator.vibrate(30);
   afterChange(u, msg);
 }
@@ -720,8 +746,9 @@ $("#bVac").onclick = () => vMode ? hvSet("vacant") : record("vacant", null, "�
 $("#bReset").onclick = () => { if(!selId) return; const u = snap(), l = curLabel(); delete visits[selId]; save(K.visits, visits); const id = selId; closeSheets(); refreshMarker(id); updateStats(); afterChange(u, l + " remis à faire"); };
 $("#bHide").onclick = async () => {
   const a = addrs.find(x => x.id === selId); if(!a) return;
+  if(a.free && !visits[a.id]){ closeSheets(); return; }
   if(a.manual && !a.hidden){
-    const r = await modal({title:"Supprimer cette maison ?", text:a.num + " " + a.rue, ok:"Supprimer", danger:true});
+    const r = await modal({title: a.free ? "Supprimer cette vente ?" : "Supprimer cette maison ?", text: a.free ? (a.lieu || "Vente hors adresse") : a.num + " " + a.rue, ok:"Supprimer", danger:true});
     if(!r) return;
     const u = snap();
     addrs = addrs.filter(x => x.id !== a.id); delete visits[a.id];
@@ -778,7 +805,7 @@ function renderList(){
   }
   B.innerHTML = html;
   B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); closeSheets(); map.setView([a.lat, a.lon], 19); setTimeout(() => openHouse(a.id), 350); });
-  B.querySelectorAll("[data-rue]").forEach(b => b.onclick = () => { const pts = live.filter(a => a.rue === b.dataset.rue).map(a => [a.lat, a.lon]); closeSheets(); if(pts.length) map.fitBounds(pts, {padding:[60,60], maxZoom:19}); });
+  B.querySelectorAll("[data-rue]").forEach(b => b.onclick = () => { const pts = live.filter(a => a.rue === b.dataset.rue && !a.free).map(a => [a.lat, a.lon]); closeSheets(); if(pts.length) map.fitBounds(pts, {padding:[60,60], maxZoom:19}); });
 }
 /* ---------- Caisse (à remettre en fin de campagne) ---------- */
 const BILLETS = [["b50", 50, "Billets de 50 €"], ["b20", 20, "Billets de 20 €"], ["b10", 10, "Billets de 10 €"], ["b5", 5, "Billets de 5 €"], ["p2", 2, "Pièces de 2 €"], ["p1", 1, "Pièces de 1 €"]];
@@ -1508,7 +1535,7 @@ async function fetchAddresses(manual){
     await modal({title:"Adresses non chargées", text:"Pas de connexion ou service indisponible. Réessaie plus tard via Menu › Recharger, importe un fichier CSV BAL de Pasly (adresse.data.gouv.fr), ou ajoute les maisons à la main via Menu › Ajouter.", ok:"Compris", cancel:null});
   }
 }
-function fitAll(){ const pts = addrs.filter(a => !a.hidden && inSect(a)).map(a => [a.lat, a.lon]); if(pts.length) map.fitBounds(pts, {padding:[30,30]}); }
+function fitAll(){ const pts = addrs.filter(a => !a.hidden && !a.free && inSect(a)).map(a => [a.lat, a.lon]); if(pts.length) map.fitBounds(pts, {padding:[30,30]}); }
 
 /* ---------- Annuler ---------- */
 let undoSnap = null, undoTimer = null;
@@ -1595,7 +1622,7 @@ function renderFind(){
   }
   B.innerHTML = (exact.length ? exact.join("") : '<p class="sub">Aucune vente avec le n° ' + esc(q) + '.</p>')
     + (partial.length ? '<div class="lbl">Numéros proches</div>' + partial.slice(0, 30).join("") : "");
-  B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); if(!a) return; closeSheets(); if(a.hidden && !cfg.showHidden) toast("Adresse masquée"); map.setView([a.lat, a.lon], Math.max(map.getZoom(), 18)); openHouse(a.id); });
+  B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); if(!a) return; closeSheets(); if(a.hidden && !cfg.showHidden) toast("Adresse masquée"); if(!a.free) map.setView([a.lat, a.lon], Math.max(map.getZoom(), 18)); openHouse(a.id); });
 }
 $("#mFind").onclick = () => { $("#fNum").value = ""; renderFind(); showSheet("#sFind"); setTimeout(() => $("#fNum").focus(), 250); };
 $("#fNum").oninput = renderFind;
@@ -1641,10 +1668,10 @@ $("#bNext").onclick = () => {
   if(meMk){ from = meMk.getLatLng(); why = "de toi"; }
   else {
     const last = lastDone && addrs.find(a => a.id === lastDone);
-    if(last){ from = [last.lat, last.lon]; fromRue = last.rue; why = "de la dernière maison notée"; }
+    if(last && !last.free){ from = [last.lat, last.lon]; fromRue = last.rue; why = "de la dernière maison notée"; }
     else { from = map.getCenter(); why = "du centre de la carte"; }
   }
-  const pool = addrs.filter(a => !a.hidden && inSect(a) && a.id !== lastDone);
+  const pool = addrs.filter(a => !a.hidden && !a.free && inSect(a) && a.id !== lastDone);
   let cands = pool.filter(a => statusOf(a.id) === "todo"), kind = "à faire";
   if(!cands.length){ cands = pool.filter(a => statusOf(a.id) === "repasser"); kind = "à repasser"; }
   if(!cands.length){ toast("🎉 Plus aucune maison à faire ni à repasser"); return; }
