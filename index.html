@@ -252,6 +252,11 @@ input,textarea,select{font:inherit;font-size:16px}
     </div>
   </div>
 
+  <div id="buyer" style="display:none;margin-top:10px">
+    <div class="lbl" style="margin-top:0">Acheteur</div>
+    <input class="inp" id="bNom" autocomplete="off" placeholder="Nom de l'acheteur (facultatif)">
+    <input class="inp" id="bAdr" autocomplete="off" placeholder="Adresse de l'acheteur (facultatif)" style="margin-top:6px">
+  </div>
   <div class="lbl" id="venduLbl">Vendu — touche le montant pour valider</div>
   <div class="seg" id="mode">
     <button data-m="especes" class="on">💶 Espèces</button>
@@ -576,6 +581,16 @@ function purgeFree(){
   if(addrs.length !== n) save(K.addr, addrs);
 }
 purgeFree();
+function saveBuyer(){
+  const a = addrs.find(x => x.id === selId); if(!a || !a.free) return;
+  const nom = $("#bNom").value.trim(), adr = $("#bAdr").value.trim();
+  if(nom) a.nom = nom; else delete a.nom;
+  if(adr) a.adrAch = adr; else delete a.adrAch;
+  save(K.addr, addrs);
+  $("#hAddr").textContent = "🛒 " + (a.nom || a.lieu || "Vente hors adresse");
+  $("#hRue").textContent = [a.nom && a.lieu ? a.lieu : "Vente hors adresse", a.adrAch].filter(Boolean).join(" · ");
+}
+$("#bNom").oninput = saveBuyer; $("#bAdr").oninput = saveBuyer;
 /* ---------- Vente rapide hors adresse ---------- */
 const FREE_RUE = "Vente hors adresse";
 $("#mFree").onclick = async () => {
@@ -682,6 +697,9 @@ function openHouse(id){
   $("#hRue").textContent = a.free ? "Vente hors adresse" + (v && v.t ? " · " + fmtDate(v.t) : "") : (a.commune || "Pasly") + (a.manual ? " · ajoutée à la main" : "");
   $("#bEditAddr").style.display = a.manual && !a.free ? "" : "none";
   ["#noSale", "#bAddRue", "#bReset"].forEach(x => $(x).style.display = a.free ? "none" : "");
+  $("#buyer").style.display = a.free ? "" : "none";
+  $("#bNom").value = a.nom || ""; $("#bAdr").value = a.adrAch || "";
+  if(a.free){ $("#hAddr").textContent = "🛒 " + (a.nom || a.lieu || "Vente hors adresse"); $("#hRue").textContent = [a.nom && a.lieu ? a.lieu : "Vente hors adresse", a.adrAch, v && v.t ? fmtDate(v.t) : ""].filter(Boolean).join(" · "); }
   $("#hState").textContent = LIB[st] + (st === "vendu" ? " · " + eur(v.montant) + " · " + MODES[v.mode||"especes"] : st === "offert" ? " · " + (v.nb || 1) + " cal." : "");
   $("#hState").style.background = COL[st];
   $("#hState").style.display = a.free && !v ? "none" : "";
@@ -763,10 +781,13 @@ $("#bHide").onclick = async () => {
 /* ---------- Listes ---------- */
 let curTab = "bilan";
 $$("#ltabs button").forEach(b => b.onclick = () => { curTab = b.dataset.t; $$("#ltabs button").forEach(x => x.classList.toggle("on", x === b)); renderList(); });
+// libellé d'une vente hors adresse : lieu + acheteur
+function freeLabel(a){ return [FREE_RUE + (a.lieu ? " — " + a.lieu : ""), a.nom].filter(Boolean).join(" · "); }
+function rueLabel(a){ return a.free ? freeLabel(a) + (a.adrAch ? " (" + a.adrAch + ")" : "") : a.rue; }
 function numSort(a, b){ return a.rue.localeCompare(b.rue, "fr") || (parseInt(a.num)||0) - (parseInt(b.num)||0) || a.num.localeCompare(b.num); }
 function itemHtml(a, right, small){
   const st = statusOf(a.id);
-  return `<button class="item" data-id="${esc(a.id)}"><i class="dot" style="background:${COL[st]};width:12px;height:12px"></i><span class="t"><b>${esc(a.num)} ${esc(a.rue)}</b>${small ? `<small>${esc(small)}</small>` : ""}</span><span class="r">${right || ""}</span></button>`;
+  return `<button class="item" data-id="${esc(a.id)}"><i class="dot" style="background:${COL[st]};width:12px;height:12px"></i><span class="t"><b>${a.free ? esc(freeLabel(a)) : esc(a.num) + " " + esc(a.rue)}</b>${small ? `<small>${esc(small)}</small>` : ""}</span><span class="r">${right || ""}</span></button>`;
 }
 function renderList(){
   const B = $("#lBody"), live = addrs.filter(a => !a.hidden && inSect(a));
@@ -1361,17 +1382,17 @@ function recapPdf(){
 
   const ventes = live.filter(a => statusOf(a.id) === "vendu" || statusOf(a.id) === "offert").sort((a, b) => numSort(a, b));
   pdfTable(d, "Détail des ventes et calendriers offerts (" + ventes.length + ")", [{t:"Rue", w:W-40-36-62-60-82-62}, {t:"N°", w:40}, {t:"Cal.", w:36, a:"r"}, {t:"N° cal.", w:62}, {t:"Paiement", w:60}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
-    ventes.map(a => { const v = visits[a.id], o = v.status === "offert"; return [a.rue, a.num, v.nb || 1, v.calNum || "", o ? "Offert" : MODES[v.mode || "especes"], fmtDate(v.t), o ? "Offert" : eur(v.montant)]; }),
+    ventes.map(a => { const v = visits[a.id], o = v.status === "offert"; return [rueLabel(a), a.num, v.nb || 1, v.calNum || "", o ? "Offert" : MODES[v.mode || "especes"], fmtDate(v.t), o ? "Offert" : eur(v.montant)]; }),
     ["Total", "", s.cal + s.calOff, "", "", "", eur(s.total)]);
 
   const cs = caisse();
   pdfTable(d, "Caisse à remettre — chèques (" + cs.nChq + ")", [{t:"Rue", w:W-40-62-82-62}, {t:"N°", w:40}, {t:"N° cal.", w:62}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
-    cs.cheques.map(a => { const v = visits[a.id]; return [a.rue, a.num, v.calNum || "", fmtDate(v.t), eur(v.montant)]; }),
+    cs.cheques.map(a => { const v = visits[a.id]; return [rueLabel(a), a.num, v.calNum || "", fmtDate(v.t), eur(v.montant)]; }),
     ["Espèces " + eur(cs.especes) + " · Chèques " + eur(cs.cheque) + (cs.cb ? " · Autre " + eur(cs.cb) : ""), "", "", "Total", eur(cs.especes + cs.cheque + cs.cb)]);
 
   const rep = live.filter(a => statusOf(a.id) === "repasser");
   pdfTable(d, "Maisons à repasser (" + rep.length + ")", [{t:"Rue", w:W-40-160-52-82}, {t:"N°", w:40}, {t:"Note", w:160}, {t:"Passages", w:52, a:"r"}, {t:"Dernier passage", w:82}],
-    rep.map(a => { const v = visits[a.id]; return [a.rue, a.num, v.note || "", (v.hist || []).length, fmtDate(v.t)]; }));
+    rep.map(a => { const v = visits[a.id]; return [rueLabel(a), a.num, v.note || "", (v.hist || []).length, fmtDate(v.t)]; }));
 
   d.need(70); d.y += 30;
   const hw = (d.W - 30) / 2;
@@ -1393,7 +1414,7 @@ $("#mCsv").onclick = () => {
   addrs.filter(a => !a.hidden && inSect(a)).sort(numSort).forEach(a => {
     const v = visits[a.id], st = v ? v.status : "todo";
     const vo = st === "vendu" || st === "offert";
-    rows.push([a.rue, a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0, v && v.det ? v.det.map(d => (d.n || "?") + (d.p ? " : " + n2(d.p) + " €" : "")).join(" ; ") : ""]);
+    rows.push([rueLabel(a), a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0, v && v.det ? v.det.map(d => (d.n || "?") + (d.p ? " : " + n2(d.p) + " €" : "")).join(" ; ") : ""]);
   });
   const s = stats();
   rows.push([], ["TOTAL", "", "", n2(s.total), s.cal], ["Espèces", "", "", n2(s.modes.especes)], ["Chèques", "", "", n2(s.modes.cheque)], ["Autre", "", "", n2(s.modes.cb)], ["Calendriers offerts", "", "", "", s.calOff], ["Moyenne par calendrier vendu", "", "", s.cal ? n2(s.total / s.cal) : ""]);
