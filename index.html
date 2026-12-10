@@ -328,6 +328,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <div class="sheet" id="sMenu">
   <div class="grip"></div>
   <h2 style="margin-bottom:8px">Menu</h2>
+  <button class="mi" id="mFind"><span>🔍</span>Rechercher un n° de calendrier</button>
   <button class="mi" id="mSect"><span>🗺</span>Choisir les rues de mon secteur</button>
   <button class="mi" id="mAdd"><span>➕</span>Ajouter un numéro (rue existante ou nouvelle)</button>
   <button class="mi" id="mStock"><span>📅</span>Nombre de calendriers à vendre</button>
@@ -346,6 +347,13 @@ input,textarea,select{font:inherit;font-size:16px}
 </div>
 
 <!-- Sauvegardes automatiques -->
+<div class="sheet" id="sFind">
+  <div class="grip"></div>
+  <h2>Rechercher un n° de calendrier</h2>
+  <input class="inp" id="fNum" inputmode="numeric" autocomplete="off" placeholder="N° de calendrier (ex. 4902)" style="margin-top:10px">
+  <div id="fBody" style="margin-top:8px"></div>
+</div>
+
 <div class="sheet" id="sAuto">
   <div class="grip"></div>
   <h2>Sauvegardes automatiques</h2>
@@ -1554,6 +1562,40 @@ function renderAuto(){
   });
 }
 $("#mAuto").onclick = () => { renderAuto(); showSheet("#sAuto"); };
+
+/* ---------- Recherche par n° de calendrier ---------- */
+// liste des n° d'une saisie, plages comprises (« 45-47 » → 45, 46, 47)
+function calList(s){
+  const out = [];
+  String(s||"").split(/[,;\/]+|\s+et\s+/).forEach(part => {
+    const m = part.match(/(\d+)\s*-\s*(\d+)/);
+    if(m && +m[2] >= +m[1] && +m[2] - +m[1] <= 50){ for(let i = +m[1]; i <= +m[2]; i++) out.push(String(i)); }
+    else calTokens(part).forEach(t => out.push(t));
+  });
+  return out;
+}
+function renderFind(){
+  const q = String($("#fNum").value).replace(/\D/g, ""), B = $("#fBody");
+  if(!q){ B.innerHTML = '<p class="sub">Tape un numéro : les ventes et calendriers offerts qui le contiennent s\'affichent.</p>'; return; }
+  const exact = [], partial = [];
+  for(const id in visits){
+    const v = visits[id]; if(v.status !== "vendu" && v.status !== "offert") continue;
+    const a = addrs.find(x => x.id === id); if(!a) continue;
+    const nums = calList(v.calNum);
+    const hit = nums.find(n => String(+n) === String(+q)) || null;
+    const part = hit ? null : nums.find(n => n.includes(q));
+    if(!hit && !part) continue;
+    const n = hit || part, d = v.det && v.det.find(x => calList(x.n).includes(n));
+    const prix = v.status === "offert" ? "Offert" : d && d.p ? eur(d.p) : eur(v.montant);
+    const small = "N° " + n + ((v.nb || 1) > 1 ? " (sur " + (v.nb || 1) + " cal. : " + v.calNum + ")" : "") + " · " + (v.status === "offert" ? "offert" : MODES[v.mode || "especes"].toLowerCase()) + " · " + fmtDate(v.t) + (a.commune ? " · " + a.commune : "");
+    (hit ? exact : partial).push(itemHtml(a, prix, small));
+  }
+  B.innerHTML = (exact.length ? exact.join("") : '<p class="sub">Aucune vente avec le n° ' + esc(q) + '.</p>')
+    + (partial.length ? '<div class="lbl">Numéros proches</div>' + partial.slice(0, 30).join("") : "");
+  B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const a = addrs.find(x => x.id === b.dataset.id); if(!a) return; closeSheets(); if(a.hidden && !cfg.showHidden) toast("Adresse masquée"); map.setView([a.lat, a.lon], Math.max(map.getZoom(), 18)); openHouse(a.id); });
+}
+$("#mFind").onclick = () => { $("#fNum").value = ""; renderFind(); showSheet("#sFind"); setTimeout(() => $("#fNum").focus(), 250); };
+$("#fNum").oninput = renderFind;
 
 function checkBackup(){
   const n = cfg.changes || 0, days = cfg.lastBackup ? (Date.now() - cfg.lastBackup) / 864e5 : Infinity;
