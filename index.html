@@ -592,7 +592,7 @@ function renderLines(){
   const multiOn = multi();
   $("#calRow").style.display = multiOn ? "none" : "";
   $("#venduLbl").textContent = multiOn ? "Vendu — n° et prix de chaque calendrier" : "Vendu — touche le montant pour valider";
-  $("#amtOther").placeholder = multiOn ? "ou total (€)" : "Autre montant (€)";
+  $("#amtOther").style.display = multiOn ? "none" : "";
   const B = $("#calLines");
   if(!multiOn){ B.innerHTML = ""; $("#amtOk").textContent = "Valider"; return; }
   while(lines.length < nb) lines.push({n:"", p:""});
@@ -708,7 +708,8 @@ $("#bOff").onclick = () => vMode ? hvSet("offert") : setVendu(0, "offert");
 $("#amtOk").onclick = () => {
   if(multi()){
     const t = linesTotal();
-    if(t.any){ if(t.missing >= 0){ toast("Prix manquant pour le calendrier " + (t.missing+1)); return; } return setVendu(t.total); }
+    if(t.missing >= 0){ toast("Indique le prix du calendrier " + (t.missing+1)); return; }
+    return setVendu(t.total);
   }
   setVendu(parseFloat(String($("#amtOther").value).replace(",", ".")));
 };
@@ -1135,7 +1136,7 @@ function openVoice(){
   showSheet("#sVoice"); startListen();
 }
 function hvAmt(){
-  if(multi()){ const t = linesTotal(); if(t.any) return t.missing < 0 ? t.total : 0; }
+  if(multi()){ const t = linesTotal(); return t.any && t.missing < 0 ? t.total : 0; }
   const x = parseFloat(String($("#amtOther").value).replace(",", ".")); return x > 0 ? Math.round(x*100)/100 : 0;
 }
 function hvSet(st){ hvStatus = st; stopListen(); renderAmts(); hvRefresh(); }
@@ -1166,7 +1167,7 @@ function goHouse(p){
   hvStatus = p.status || "";
   $("#amtOther").value = p.status === "vendu" && p.montant ? String(p.montant) : "";
   if(p.calNum) $("#calNum").value = p.calNum;
-  if(nb > 1){ linesFrom(p.calNum || "", null, 0, nb); renderLines(); } else renderLines();
+  if(nb > 1){ linesFrom(p.calNum || "", null, p.status === "vendu" ? +p.montant || 0 : 0, nb); renderLines(); } else renderLines();
   $("#hvQ").textContent = "Compris : « " + p.text + " »";
   if(!listening) $("#hvL").textContent = "";
   $("#hVoice").classList.add("show");
@@ -1586,9 +1587,9 @@ function renderFind(){
     const part = hit ? null : nums.find(n => n.includes(q));
     if(!hit && !part) continue;
     const n = hit || part, d = v.det && v.det.find(x => calList(x.n).includes(n));
-    // sans détail par calendrier : prix d'un calendrier = total ÷ nombre de calendriers de la vente
+    // ancienne vente sans détail par calendrier : même prix pour chaque calendrier
     const nCal = Math.max(+v.nb || 1, nums.length);
-    const prix = v.status === "offert" ? "Offert" : d && d.p ? eur(d.p) : nCal > 1 ? eur(Math.round(v.montant / nCal * 100) / 100) + `<br><small>${esc(eur(v.montant))} ÷ ${nCal}</small>` : eur(v.montant);
+    const prix = v.status === "offert" ? "Offert" : d && d.p ? eur(d.p) : nCal > 1 ? eur(Math.round(v.montant / nCal * 100) / 100) : eur(v.montant);
     const small = "N° " + n + ((v.nb || 1) > 1 ? " (sur " + (v.nb || 1) + " cal. : " + v.calNum + ")" : "") + " · " + (v.status === "offert" ? "offert" : MODES[v.mode || "especes"].toLowerCase()) + " · " + fmtDate(v.t) + (a.commune ? " · " + a.commune : "");
     (hit ? exact : partial).push(itemHtml(a, prix, small));
   }
