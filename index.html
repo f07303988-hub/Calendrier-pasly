@@ -235,6 +235,7 @@ input,textarea,select{font:inherit;font-size:16px}
   <div class="grip"></div>
   <h2 id="hAddr">—</h2>
   <div class="sub" id="hRue"></div>
+  <button class="btn ghost" id="bEditAddr" style="display:none;margin-top:6px;padding:6px 12px;font-size:14px">✏️ Modifier l'adresse / la commune</button>
   <span class="state" id="hState"></span>
   <div class="hvoice" id="hVoice">
     <div class="t" id="hvT"></div>
@@ -583,7 +584,8 @@ function openHouse(id){
   const prev = selId; selId = id; if(prev) refreshMarker(prev); refreshMarker(id);
   const v = visits[id], st = v ? v.status : "todo";
   $("#hAddr").textContent = a.num + " " + a.rue;
-  $("#hRue").textContent = a.manual ? "Maison ajoutée à la main" : "Pasly";
+  $("#hRue").textContent = (a.commune || "Pasly") + (a.manual ? " · ajoutée à la main" : "");
+  $("#bEditAddr").style.display = a.manual ? "" : "none";
   $("#hState").textContent = LIB[st] + (st === "vendu" ? " · " + eur(v.montant) + " · " + MODES[v.mode||"especes"] : st === "offert" ? " · " + (v.nb || 1) + " cal." : "");
   $("#hState").style.background = COL[st];
   nb = v && v.nb ? v.nb : 1; $("#nb").textContent = nb;
@@ -784,9 +786,23 @@ $("#bLoc").onclick = () => {
 };
 
 /* ---------- Ajout manuel d'un numéro ---------- */
-let addMode = false, addRue = "", addNum = "", pendingVoice = null;
-function setAddMode(on, rue, num){
-  addMode = on; addRue = on ? (rue || "") : ""; addNum = on ? (num || "") : "";
+let addMode = false, addRue = "", addNum = "", addCom = "", pendingVoice = null;
+const COMMUNE = "Pasly";
+function isPasly(c){ return !c || norm(c) === norm(COMMUNE); }
+// nom de rue affiché : « Rue X (Soissons) » hors Pasly, pour ne pas mélanger avec les rues de Pasly
+function rueAvecCommune(rue, com){
+  rue = String(rue || "").trim(); if(isPasly(com)) return rue;
+  const suf = " (" + com + ")";
+  return rue.toLowerCase().endsWith(suf.toLowerCase()) ? rue : rue + suf;
+}
+function rueSansCommune(rue, com){
+  rue = String(rue || ""); if(isPasly(com)) return rue;
+  const suf = " (" + com + ")";
+  return rue.toLowerCase().endsWith(suf.toLowerCase()) ? rue.slice(0, rue.length - suf.length) : rue;
+}
+function communesConnues(){ return Array.from(new Set([COMMUNE].concat(addrs.filter(a => a.commune).map(a => a.commune)))).sort((a,b) => a.localeCompare(b, "fr")); }
+function setAddMode(on, rue, num, com){
+  addMode = on; addRue = on ? (rue || "") : ""; addNum = on ? (num || "") : ""; addCom = on ? (com || "") : "";
   $("#addTxt").textContent = addRue ? "Touche la carte pour placer le nouveau numéro dans « " + addRue + " »." : "Touche la carte à l'emplacement de la maison.";
   $("#addHere").style.display = meMk ? "" : "none";
   $("#addBanner").style.display = on ? "block" : "none"; $("#map").style.cursor = on ? "crosshair" : "";
@@ -795,20 +811,27 @@ $("#mAdd").onclick = () => { closeSheets(); setAddMode(true); };
 $("#bAdd").onclick = () => { closeSheets(); setAddMode(!addMode); };
 $("#addCancel").onclick = () => { pendingVoice = null; setAddMode(false); };
 $("#addHere").onclick = () => { if(meMk) addAt(meMk.getLatLng()); };
-$("#bAddRue").onclick = () => { const a = addrs.find(x => x.id === selId); closeSheets(); setAddMode(true, a ? a.rue : ""); };
+$("#bAddRue").onclick = () => { const a = addrs.find(x => x.id === selId); closeSheets(); setAddMode(true, a ? rueSansCommune(a.rue, a.commune) : "", "", a ? a.commune || "" : ""); };
 map.on("click", e => { if(addMode) addAt(e.latlng); });
 
 async function addAt(ll){
-  const preset = addRue, presetNum = addNum; setAddMode(false);
+  const preset = addRue, presetNum = addNum, presetCom = addCom; setAddMode(false);
   let near = null, dmin = Infinity;
   addrs.forEach(a => { const d = map.distance(ll, [a.lat, a.lon]); if(d < dmin){ dmin = d; near = a; } });
-  const rues = Array.from(new Set(addrs.map(a => a.rue))).sort((a,b) => a.localeCompare(b, "fr"));
-  const r = await modal({title:"Ajouter un numéro", text:"Choisis une rue existante ou tape le nom d'une nouvelle rue.",
-    fields:[{k:"num", ph:"Numéro (ex. 12 bis)", mode:"text", value: presetNum}, {k:"rue", ph:"Rue", value: preset || (near && dmin < 150 ? near.rue : ""), list: rues}], ok:"Ajouter"});
+  const nearOk = near && dmin < 150;
+  const com0 = preset ? (presetCom || COMMUNE) : (nearOk && near.commune ? near.commune : COMMUNE);
+  const rue0 = preset || (nearOk ? rueSansCommune(near.rue, near.commune) : "");
+  const rues = Array.from(new Set(addrs.map(a => rueSansCommune(a.rue, a.commune)))).sort((a,b) => a.localeCompare(b, "fr"));
+  const r = await modal({title:"Ajouter un numéro", text:"Choisis une rue existante ou tape le nom d'une nouvelle rue. Change la commune si la maison n'est pas à Pasly.",
+    fields:[{k:"num", ph:"Numéro (ex. 12 bis)", mode:"text", value: presetNum}, {k:"rue", ph:"Rue", value: rue0, list: rues}, {k:"com", ph:"Commune", value: com0, list: communesConnues()}], ok:"Ajouter"});
   if(!r){ pendingVoice = null; return; }
   if(!r.rue){ pendingVoice = null; toast("Indique au moins la rue"); return; }
+  const coms = communesConnues();
+  const com = isPasly(r.com) ? "" : (coms.find(x => norm(x) === norm(r.com)) || r.com);
+  const full = rueAvecCommune(r.rue, com);
+  const toutes = Array.from(new Set(addrs.map(a => a.rue)));
   // reprend l'orthographe exacte d'une rue existante si elle correspond
-  const rue = rues.find(x => norm(x) === norm(r.rue)) || r.rue;
+  const rue = toutes.find(x => norm(x) === norm(full)) || full;
   const num = r.num || "s/n";
   const dup = addrs.find(x => !x.hidden && norm(x.num) === norm(num) && norm(x.rue) === norm(rue));
   if(dup){
@@ -817,6 +840,7 @@ async function addAt(ll){
   }
   const u = snap();
   const a = {id:"man_" + Date.now(), num, rue, lat:ll.lat, lon:ll.lng, manual:true};
+  if(com) a.commune = com;
   addrs.push(a); save(K.addr, addrs);
   // une nouvelle rue est ajoutée au secteur pour rester visible
   if(sectActive() && !cfg.secteur.includes(rue)){ cfg.secteur.push(rue); save(K.cfg, cfg); }
@@ -825,6 +849,30 @@ async function addAt(ll){
   if(pendingVoice){ const p = pendingVoice; pendingVoice = null; p.addr = a; goHouse(p); } else openHouse(a.id);
 }
 
+
+$("#bEditAddr").onclick = async () => {
+  const a = addrs.find(x => x.id === selId); if(!a || !a.manual) return;
+  const rues = Array.from(new Set(addrs.map(x => rueSansCommune(x.rue, x.commune)))).sort((x,y) => x.localeCompare(y, "fr"));
+  const r = await modal({title:"Modifier l'adresse", text:"Numéro, rue et commune de cette maison ajoutée à la main.",
+    fields:[{k:"num", ph:"Numéro", value:a.num === "s/n" ? "" : a.num}, {k:"rue", ph:"Rue", value:rueSansCommune(a.rue, a.commune), list:rues}, {k:"com", ph:"Commune", value:a.commune || COMMUNE, list:communesConnues()}], ok:"Enregistrer"});
+  if(!r) return;
+  if(!r.rue){ toast("Indique au moins la rue"); return; }
+  const u = snap(), oldRue = a.rue;
+  const coms = communesConnues();
+  const com = isPasly(r.com) ? "" : (coms.find(x => norm(x) === norm(r.com)) || r.com);
+  const full = rueAvecCommune(r.rue, com);
+  a.rue = Array.from(new Set(addrs.filter(x => x !== a).map(x => x.rue))).find(x => norm(x) === norm(full)) || full;
+  a.num = r.num || "s/n";
+  if(com) a.commune = com; else delete a.commune;
+  save(K.addr, addrs);
+  if(sectActive()){
+    if(!cfg.secteur.includes(a.rue)) cfg.secteur.push(a.rue);
+    if(oldRue !== a.rue && !addrs.some(x => x.rue === oldRue)) cfg.secteur = cfg.secteur.filter(x => x !== oldRue);
+    save(K.cfg, cfg);
+  }
+  const id = a.id; drawAll(); updateStats(); openHouse(id);
+  afterChange(u, "✏️ " + a.num + " " + a.rue);
+};
 
 /* ---------- Saisie vocale ---------- */
 /* VOICE-PARSER-START */
