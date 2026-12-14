@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-14-onglets";
+const APP_VERSION = "2026-12-14-ameliorations";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -413,6 +413,10 @@ function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&
 function eur(n){ return (Math.round((n||0)*100)/100).toLocaleString("fr-FR", {minimumFractionDigits: (n%1? 2:0), maximumFractionDigits:2}) + " €"; }
 function norm(s){ return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]/g,""); }
 function keyOf(a){ return norm(a.num) + "|" + norm(a.rue); }
+// date avec l'année (PDF, export)
+function fmtDateY(t){ const d = new Date(t); return d.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric"}) + " " + d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); }
+// date de la vente : celle de la première saisie, même après une correction
+function saleT(v){ return v && (v.vt || v.t); }
 function fmtDate(t){ const d = new Date(t); return d.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"}) + " " + d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); }
 
 let addrs = load(K.addr, []);
@@ -503,7 +507,7 @@ function stats(){
 }
 // calendriers vendus sur toute la commune (stock physique, indépendant du secteur)
 function calTokens(s){ return String(s||"").split(/[^0-9]+/).filter(Boolean); }
-function lastCalNum(){ let best = null, t = 0; for(const k in visits){ const v = visits[k]; if((v.status === "vendu" || v.status === "offert") && v.calNum && v.t > t){ const tk = calTokens(v.calNum); if(tk.length){ best = tk[tk.length-1]; t = v.t; } } } return best; }
+function lastCalNum(){ if(cfg.lastCal) return cfg.lastCal; let best = null, t = 0; for(const k in visits){ const v = visits[k]; if((v.status === "vendu" || v.status === "offert") && v.calNum && v.t > t){ const tk = calTokens(v.calNum); if(tk.length){ best = tk[tk.length-1]; t = v.t; } } } return best; }
 function cleanCalNum(s){ return String(s||"").trim().replace(/\s*(?:et|,|;|\/)\s*/g, ", ").replace(/\s+(?:à|a)\s+/g, "-").replace(/^[,\s]+|[,\s]+$/g, ""); }
 function calSold(){ let n = 0; for(const k in visits){ const v = visits[k]; if(v.status === "vendu" || v.status === "offert") n += +v.nb || 1; } return n; }
 function updateStock(){
@@ -627,6 +631,15 @@ function linesFrom(calNum, det, montant, n){
   const tk = calTokens(calNum), each = n > 0 && montant > 0 ? Math.round(montant / n * 100) / 100 : 0;
   lines = []; for(let i = 0; i < n; i++) lines.push({n: tk[i] || "", p: each && Math.abs(each * n - montant) < 0.01 ? String(each) : ""});
 }
+// numéros qui se suivent : complète les lignes vides après la première
+function fillSeq(){ let n = lines[0] && lines[0].n; for(let j = 1; j < nb; j++){ if(!lines[j]) lines[j] = {n:"", p:""}; n = nextNum(n); if(!n) break; if(!lines[j].n) lines[j].n = n; else n = lines[j].n; } }
+// case préremplie : tout est sélectionné quand on la touche, taper remplace le contenu
+function selOnFocus(el){
+  const sel = () => { try{ el.setSelectionRange(0, el.value.length); }catch(e){ try{ el.select(); }catch(_){} } };
+  el.addEventListener("focus", () => { el._just = true; setTimeout(sel, 0); });
+  el.addEventListener("click", () => { if(el._just){ el._just = false; sel(); } });
+  el.addEventListener("blur", () => { el._just = false; });
+}
 function nextNum(x){ const m = String(x||"").match(/^(\d+)$/); return m ? String(+m[1] + 1) : ""; }
 function renderLines(){
   const multiOn = multi();
@@ -645,7 +658,7 @@ function renderLines(){
     hvRefresh();
   });
   // un numéro ou prix prérempli est sélectionné : taper le remplace au lieu de s'y ajouter
-  B.querySelectorAll(".cn, .cp").forEach(inp => inp.onfocus = () => setTimeout(() => { try{ inp.select(); }catch(e){} }, 0));
+  B.querySelectorAll(".cn, .cp").forEach(selOnFocus);
   B.querySelectorAll(".cp").forEach(inp => inp.oninput = () => { updTot(); if(vMode && linesTotal().any) hvStatus = "vendu"; hvRefresh(); });
   updTot();
 }
@@ -678,10 +691,19 @@ function renderAmts(){
   });
 }
 function setMode(m){ curMode = m; cfg.mode = m; save(K.cfg, cfg); $$("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); hvRefresh(); }
-$$("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+$$("#mode button").forEach(b => b.onclick = () => {
+  const m = b.dataset.m, v = selId && visits[selId];
+  setMode(m);
+  // vente déjà enregistrée et rien d'autre de modifié : le changement de paiement est enregistré tout de suite
+  if(!vMode && v && v.status === "vendu" && (v.mode || "especes") !== m && nb === (+v.nb || 1) && curCalNum() === (v.calNum || "")){
+    const a = addrs.find(x => x.id === selId);
+    record("vendu", {montant: v.montant, nb: v.nb || 1, mode: m, calNum: v.calNum || "", det: v.det || null}, "✏️ " + (a ? (a.free ? freeLabel(a) : a.num + " " + a.rue) + " : " : "") + "paiement passé en " + MODES[m].toLowerCase());
+  }
+});
 function setNb(n){
   syncLines(); const was = nb; nb = n; $("#nb").textContent = nb;
   if(was === 1 && nb > 1){ const tk = calTokens($("#calNum").value); if(tk.length && !lines.some(l => l.n)) tk.forEach((t, i) => { if(!lines[i]) lines[i] = {n:"", p:""}; lines[i].n = t; }); }
+  if(nb > 1){ while(lines.length < nb) lines.push({n:"", p:""}); fillSeq(); }
   if(was > 1 && nb === 1){ syncLines(); if(lines[0] && lines[0].n) $("#calNum").value = lines[0].n; }
   renderLines(); renderAmts(); hvRefresh();
 }
@@ -690,6 +712,7 @@ $("#nbP").onclick = () => setNb(Math.min(20, nb+1));
 $$("#qn button").forEach(b => b.onclick = () => { $("#note").value = b.textContent; if(vMode && !hvStatus) hvStatus = "repasser"; hvRefresh(); });
 $("#note").oninput = () => hvRefresh();
 $("#calNum").oninput = () => hvRefresh();
+selOnFocus($("#calNum"));
 $("#amtOther").oninput = () => { if(vMode){ if(hvAmt() > 0) hvStatus = "vendu"; renderAmts(); hvRefresh(); } };
 
 function openHouse(id){
@@ -712,6 +735,9 @@ function openHouse(id){
   $("#calNum").value = v && v.calNum ? v.calNum : "";
   const lc = lastCalNum(); $("#calNum").placeholder = lc ? "dernier noté : " + lc : "ex. 45 (ou 45, 46)";
   linesFrom(v && v.calNum, v && v.det, v && v.status === "vendu" ? +v.montant : 0, nb);
+  // maison pas encore vendue : n° suivant prérempli
+  const soldV = v && (v.status === "vendu" || v.status === "offert");
+  if(!soldV && lc && nextNum(lc)){ $("#calNum").value = nextNum(lc); if(nb > 1){ lines[0].n = lines[0].n || nextNum(lc); fillSeq(); } }
   $("#note").value = v && v.note ? v.note : "";
   const h = (v && v.hist) || [];
   $("#hHist").innerHTML = h.length ? "Passages : " + h.slice().reverse().map(x => `${fmtDate(x.t)} — ${LIB[x.s]}${x.m ? " " + eur(x.m) : ""}${x.c ? " · n° " + esc(x.c) : ""}`).join("<br>") : "";
@@ -724,7 +750,12 @@ function record(status, extra, msg){
   const u = snap();
   const old = visits[selId] || {};
   const hist = (old.hist || []).concat([{t: Date.now(), s: status, m: extra && extra.montant || 0, c: extra && extra.calNum || ""}]);
+  const sold = s => s === "vendu" || s === "offert";
+  const vt = sold(status) ? (sold(old.status) ? (old.vt || old.t) : Date.now()) : undefined;
+  // dernier n° de calendrier noté (pour préremplir le suivant), seulement s'il a changé
+  if(extra && extra.calNum && extra.calNum !== old.calNum){ const tk = calTokens(extra.calNum); if(tk.length){ cfg.lastCal = tk[tk.length-1]; save(K.cfg, cfg); } }
   visits[selId] = Object.assign({status, note: $("#note").value.trim(), t: Date.now(), hist}, extra || {});
+  if(vt) visits[selId].vt = vt;
   if(!visits[selId].det) delete visits[selId].det;
   save(K.visits, visits);
   const id = selId; if(!(addrs.find(x => x.id === id) || {}).free) lastDone = id; closeSheets(); refreshMarker(id); updateStats();
@@ -787,7 +818,13 @@ $("#bHide").onclick = async () => {
 };
 
 /* ---------- Listes ---------- */
-let curTab = "bilan";
+let curTab = "bilan", venteF = "tout";
+const VENTE_F = [["tout","Tout"],["especes","💶 Espèces"],["cheque","🧾 Chèques"],["cb","💳 Autre"],["offert","🎁 Offerts"]];
+function venteOk(v){ if(venteF === "tout") return true; if(venteF === "offert") return v.status === "offert"; return v.status === "vendu" && (v.mode || "especes") === venteF; }
+function venteBar(l){
+  const tot = l.reduce((t, a) => t + (visits[a.id].status === "vendu" ? +visits[a.id].montant || 0 : 0), 0);
+  return `<div class="tabs" id="vF" style="margin-top:0">${VENTE_F.map(([k, t]) => `<button data-f="${k}" class="${venteF === k ? "on" : ""}">${t}</button>`).join("")}</div>` + (venteF !== "tout" ? `<p class="sub" style="margin:0 0 6px">${l.length} vente${l.length>1?"s":""}${venteF !== "offert" ? " · " + eur(tot) : ""}</p>` : "");
+}
 $$("#ltabs button").forEach(b => b.onclick = () => { curTab = b.dataset.t; $$("#ltabs button").forEach(x => x.classList.toggle("on", x === b)); renderList(); });
 // libellé d'une vente hors adresse : lieu + acheteur
 function freeLabel(a){ return [FREE_RUE + (a.lieu ? " — " + a.lieu : ""), a.nom].filter(Boolean).join(" · "); }
@@ -823,8 +860,9 @@ function renderList(){
     const l = live.filter(a => statusOf(a.id) === "repasser").sort(numSort);
     html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, (v.hist||[]).length + "×", (v.note ? v.note + " · " : "") + fmtDate(v.t)); }).join("") : `<div class="empty">Aucune maison à repasser 👍</div>`;
   } else if(curTab === "vendu"){
-    const l = live.filter(a => statusOf(a.id) === "vendu" || statusOf(a.id) === "offert").sort((a,b) => visits[b.id].t - visits[a.id].t);
-    html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, v.status === "offert" ? "🎁 Offert" : eur(v.montant), (v.status === "offert" ? "Offert" : MODES[v.mode||"especes"]) + " · " + (v.nb||1) + " cal." + (v.calNum ? " n° " + v.calNum : "") + " · " + fmtDate(v.t)); }).join("") : `<div class="empty">Pas encore de vente</div>`;
+    const l = live.filter(a => (statusOf(a.id) === "vendu" || statusOf(a.id) === "offert") && venteOk(visits[a.id])).sort((a,b) => saleT(visits[b.id]) - saleT(visits[a.id]));
+    html = l.length ? l.map(a => { const v = visits[a.id]; return itemHtml(a, v.status === "offert" ? "🎁 Offert" : eur(v.montant), (v.status === "offert" ? "Offert" : MODES[v.mode||"especes"]) + " · " + (v.nb||1) + " cal." + (v.calNum ? " n° " + v.calNum : "") + " · " + fmtDate(saleT(v))); }).join("") : `<div class="empty">${venteF === "tout" ? "Pas encore de vente" : "Aucune vente dans cette catégorie"}</div>`;
+    html = venteBar(l) + html;
   } else {
     const rues = {};
     live.forEach(a => { const key = a.free ? FREE_RUE : a.rue; const r = rues[key] = rues[key] || {n:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, eur:0, first:a}; r.n++; const st = statusOf(a.id); r[st]++; if(st === "vendu") r.eur += +visits[a.id].montant || 0; });
@@ -834,6 +872,7 @@ function renderList(){
       return `<button class="item" data-rue="${esc(n)}"><span class="t"><b>${esc(n)}</b><small>${r.vendu + r.refus + r.vacant + r.offert}/${r.n} faites · ${r.repasser} à repasser${r.vacant ? " · " + r.vacant + " vacant" + (r.vacant>1?"s":"") : ""} · ${r.todo} restantes</small><div class="bar">${seg("vendu")}${seg("repasser")}${seg("refus")}${seg("vacant")}${seg("offert")}</div></span><span class="r">${eur(r.eur)}</span></button>`; }).join("") || `<div class="empty">Aucune adresse</div>`;
   }
   B.innerHTML = html;
+  B.querySelectorAll("#vF [data-f]").forEach(b => b.onclick = () => { venteF = b.dataset.f; renderList(); });
   B.querySelectorAll("[data-id]").forEach(b => b.onclick = () => goAddr(b.dataset.id));
   B.querySelectorAll("[data-rue]").forEach(b => b.onclick = () => { const pts = live.filter(a => a.rue === b.dataset.rue && !a.free).map(a => [a.lat, a.lon]); closeSheets(); if(pts.length) map.fitBounds(pts, {padding:[60,60], maxZoom:19}); });
 }
@@ -856,7 +895,7 @@ function caisse(){
     else if(md === "cb"){ c.cb += m; c.nCb++; c.autres.push(a); }
     else { c.especes += m; c.nEsp++; }
   });
-  const srt = (x, y) => visits[x.id].t - visits[y.id].t;
+  const srt = (x, y) => saleT(visits[x.id]) - saleT(visits[y.id]);
   c.cheques.sort(srt); c.autres.sort(srt);
   return c;
 }
@@ -884,7 +923,7 @@ function renderCaisseRes(){
 }
 function renderCaisse(B){
   const c = caisse(), b = cfg.billet || {};
-  const line = (a, extra) => { const v = visits[a.id]; return itemHtml(a, eur(v.montant), fmtDate(v.t) + (v.calNum ? " · n° cal. " + v.calNum : "") + (extra || "")); };
+  const line = (a, extra) => { const v = visits[a.id]; return itemHtml(a, eur(v.montant), fmtDate(saleT(v)) + (v.calNum ? " · n° cal. " + v.calNum : "") + (extra || "")); };
   B.innerHTML = `<div class="sum">
       <div><b>${eur(c.especes + c.cheque + c.cb)}</b><small>Total à remettre</small></div>
       <div><b>${eur(c.especes)}</b><small>💶 Espèces (${c.nEsp} vente${c.nEsp>1?"s":""})</small></div>
@@ -1397,17 +1436,17 @@ function recapPdf(){
 
   const ventes = live.filter(a => statusOf(a.id) === "vendu" || statusOf(a.id) === "offert").sort((a, b) => numSort(a, b));
   pdfTable(d, "Détail des ventes et calendriers offerts (" + ventes.length + ")", [{t:"Rue", w:W-40-36-62-60-82-62}, {t:"N°", w:40}, {t:"Cal.", w:36, a:"r"}, {t:"N° cal.", w:62}, {t:"Paiement", w:60}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
-    ventes.map(a => { const v = visits[a.id], o = v.status === "offert"; return [rueLabel(a), a.num, v.nb || 1, v.calNum || "", o ? "Offert" : MODES[v.mode || "especes"], fmtDate(v.t), o ? "Offert" : eur(v.montant)]; }),
+    ventes.map(a => { const v = visits[a.id], o = v.status === "offert"; return [rueLabel(a), a.num, v.nb || 1, v.calNum || "", o ? "Offert" : MODES[v.mode || "especes"], fmtDateY(saleT(v)), o ? "Offert" : eur(v.montant)]; }),
     ["Total", "", s.cal + s.calOff, "", "", "", eur(s.total)]);
 
   const cs = caisse();
   pdfTable(d, "Caisse à remettre — chèques (" + cs.nChq + ")", [{t:"Rue", w:W-40-62-82-62}, {t:"N°", w:40}, {t:"N° cal.", w:62}, {t:"Date", w:82}, {t:"Montant", w:62, a:"r"}],
-    cs.cheques.map(a => { const v = visits[a.id]; return [rueLabel(a), a.num, v.calNum || "", fmtDate(v.t), eur(v.montant)]; }),
+    cs.cheques.map(a => { const v = visits[a.id]; return [rueLabel(a), a.num, v.calNum || "", fmtDateY(saleT(v)), eur(v.montant)]; }),
     ["Espèces " + eur(cs.especes) + " · Chèques " + eur(cs.cheque) + (cs.cb ? " · Autre " + eur(cs.cb) : ""), "", "", "Total", eur(cs.especes + cs.cheque + cs.cb)]);
 
   const rep = live.filter(a => statusOf(a.id) === "repasser");
   pdfTable(d, "Maisons à repasser (" + rep.length + ")", [{t:"Rue", w:W-40-160-52-82}, {t:"N°", w:40}, {t:"Note", w:160}, {t:"Passages", w:52, a:"r"}, {t:"Dernier passage", w:82}],
-    rep.map(a => { const v = visits[a.id]; return [rueLabel(a), a.num, v.note || "", (v.hist || []).length, fmtDate(v.t)]; }));
+    rep.map(a => { const v = visits[a.id]; return [rueLabel(a), a.num, v.note || "", (v.hist || []).length, fmtDateY(v.t)]; }));
 
   d.need(70); d.y += 30;
   const hw = (d.W - 30) / 2;
@@ -1425,11 +1464,11 @@ $("#mPrint").onclick = printRecap;
 $("#mCsv").onclick = () => {
   const q = s => { s = String(s == null ? "" : s); if(/^[=+\-@]/.test(s) && !/^-?\d/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const n2 = x => String(Math.round((+x || 0) * 100) / 100).replace(".", ",");
-  const rows = [["Rue","Numéro","Statut","Montant","Calendriers","N° calendrier","Paiement","Note","Dernier passage","Nb passages","Détail (n° : prix)"]];
+  const rows = [["Rue","Numéro","Statut","Montant","Calendriers","N° calendrier","Paiement","Note","Dernier passage","Nb passages","Détail (n° : prix)","Date de vente"]];
   addrs.filter(a => !a.hidden && inSect(a)).sort(numSort).forEach(a => {
     const v = visits[a.id], st = v ? v.status : "todo";
     const vo = st === "vendu" || st === "offert";
-    rows.push([rueLabel(a), a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDate(v.t) : "", v ? (v.hist||[]).length : 0, v && v.det ? v.det.map(d => (d.n || "?") + (d.p ? " : " + n2(d.p) + " €" : "")).join(" ; ") : ""]);
+    rows.push([rueLabel(a), a.num, LIB[st], st === "vendu" ? n2(v.montant) : st === "offert" ? "0" : "", vo ? v.nb || 1 : "", vo ? v.calNum || "" : "", st === "vendu" ? MODES[v.mode||"especes"] : "", v ? v.note || "" : "", v ? fmtDateY(v.t) : "", v ? (v.hist||[]).length : 0, v && v.det ? v.det.map(d => (d.n || "?") + (d.p ? " : " + n2(d.p) + " €" : "")).join(" ; ") : "", vo ? fmtDateY(saleT(v)) : ""]);
   });
   const s = stats();
   rows.push([], ["TOTAL", "", "", n2(s.total), s.cal], ["Espèces", "", "", n2(s.modes.especes)], ["Chèques", "", "", n2(s.modes.cheque)], ["Autre", "", "", n2(s.modes.cb)], ["Calendriers offerts", "", "", "", s.calOff], ["Moyenne par calendrier vendu", "", "", s.cal ? n2(s.total / s.cal) : ""]);
@@ -1640,9 +1679,29 @@ function calList(s){
   });
   return out;
 }
+// n° ni vendus ni offerts entre le plus petit et le plus grand noté
+function missingNums(){
+  const set = new Set();
+  for(const id in visits){ const v = visits[id]; if(v.status !== "vendu" && v.status !== "offert") continue; calList(v.calNum).forEach(n => set.add(+n)); }
+  const all = Array.from(set).filter(n => n > 0).sort((a,b) => a - b);
+  if(all.length < 2) return {all, miss: []};
+  const lo = all[0], hi = all[all.length - 1];
+  if(hi - lo > 5000) return {all, miss: null};
+  const miss = []; for(let n = lo; n <= hi; n++) if(!set.has(n)) miss.push(n);
+  return {all, miss};
+}
+function rangesTxt(l){ const out = []; for(let i = 0; i < l.length; i++){ let j = i; while(j + 1 < l.length && l[j+1] === l[j] + 1) j++; out.push(j > i ? l[i] + "-" + l[j] : String(l[i])); i = j; } return out.join(", "); }
+function missingHtml(){
+  const {all, miss} = missingNums();
+  if(all.length < 2) return "";
+  const head = `<div class="lbl">Numéros manquants (du ${all[0]} au ${all[all.length-1]})</div>`;
+  if(miss === null) return head + '<p class="sub">Écart trop grand entre les numéros notés : vérifie s\'il n\'y a pas une faute de frappe sur le plus grand.</p>';
+  if(!miss.length) return head + '<div class="cres ok">✅ Aucun numéro manquant : ' + all.length + ' calendriers notés à la suite.</div>';
+  return head + `<p class="sub">${miss.length} numéro${miss.length>1?"s":""} ni vendu${miss.length>1?"s":""} ni offert${miss.length>1?"s":""} (oubli de saisie, calendrier encore en main ou faute de frappe) :</p><div class="cres ko" style="word-break:break-word">${esc(rangesTxt(miss))}</div>`;
+}
 function renderFind(){
   const q = String($("#fNum").value).replace(/\D/g, ""), B = $("#fBody");
-  if(!q){ B.innerHTML = '<p class="sub">Tape un numéro : les ventes et calendriers offerts qui le contiennent s\'affichent.</p>'; return; }
+  if(!q){ B.innerHTML = '<p class="sub">Tape un numéro : les ventes et calendriers offerts qui le contiennent s\'affichent.</p>' + missingHtml(); return; }
   const exact = [], partial = [];
   for(const id in visits){
     const v = visits[id]; if(v.status !== "vendu" && v.status !== "offert") continue;
@@ -1655,7 +1714,7 @@ function renderFind(){
     // ancienne vente sans détail par calendrier : même prix pour chaque calendrier
     const nCal = Math.max(+v.nb || 1, nums.length);
     const prix = v.status === "offert" ? "Offert" : d && d.p ? eur(d.p) : nCal > 1 ? eur(Math.round(v.montant / nCal * 100) / 100) : eur(v.montant);
-    const small = "N° " + n + ((v.nb || 1) > 1 ? " (sur " + (v.nb || 1) + " cal. : " + v.calNum + ")" : "") + " · " + (v.status === "offert" ? "offert" : MODES[v.mode || "especes"].toLowerCase()) + " · " + fmtDate(v.t) + (a.commune ? " · " + a.commune : "");
+    const small = "N° " + n + ((v.nb || 1) > 1 ? " (sur " + (v.nb || 1) + " cal. : " + v.calNum + ")" : "") + " · " + (v.status === "offert" ? "offert" : MODES[v.mode || "especes"].toLowerCase()) + " · " + fmtDate(saleT(v)) + (a.commune ? " · " + a.commune : "");
     (hit ? exact : partial).push(itemHtml(a, prix, small));
   }
   B.innerHTML = (exact.length ? exact.join("") : '<p class="sub">Aucune vente avec le n° ' + esc(q) + '.</p>')
