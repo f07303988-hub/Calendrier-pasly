@@ -125,8 +125,8 @@ input,textarea,select{font:inherit;font-size:16px}
 .links button{color:var(--mut);text-decoration:underline;padding:6px 0}
 
 /* Liste */
-.tabs{display:flex;gap:6px;margin:4px 0 10px;overflow-x:auto}
-.tabs button{flex:0 0 auto;padding:8px 12px;border-radius:999px;background:#eef1f4;font-size:14px;font-weight:600}
+.tabs{display:flex;gap:5px;margin:4px 0 10px;flex-wrap:wrap}
+.tabs button{flex:1 1 auto;padding:8px 9px;border-radius:999px;background:#eef1f4;font-size:14px;font-weight:600}
 .tabs button.on{background:var(--pri);color:#fff}
 .item{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);width:100%;text-align:left}
 .item .t{flex:1;min-width:0}
@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-14-hors-secteur";
+const APP_VERSION = "2026-12-14-onglets";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
