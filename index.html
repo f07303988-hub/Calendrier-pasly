@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-10-audit";
+const APP_VERSION = "2026-12-14-maison-ajoutee";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -472,7 +472,7 @@ function drawAll(){
   for(const k in markers) delete markers[k];
   addrs.forEach(a => {
     if(!visible(a)) return;
-    const m = L.marker([a.lat, a.lon], {icon: makeIcon(statusOf(a.id), a.num, a.id === selId), opacity: a.hidden ? .45 : 1, riseOnHover:true});
+    const m = L.marker([a.lat, a.lon], {icon: makeIcon(statusOf(a.id), a.num, a.id === selId), opacity: a.hidden ? .45 : 1, riseOnHover:true, zIndexOffset: a.manual ? 1000 : 0}); // maison ajoutée à la main : dessinée au-dessus des maisons voisines
     m.on("click", () => openHouse(a.id));
     m.addTo(layer);
     markers[a.id] = m;
