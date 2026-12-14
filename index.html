@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-14-maison-ajoutee";
+const APP_VERSION = "2026-12-14-hors-secteur";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -420,7 +420,8 @@ let visits = load(K.visits, {});
 let cfg = Object.assign({prix:[5,10,15,20], filtre:"tous", mode:"especes", showHidden:false, secteur:[], useSect:true, changes:0, lastBackup:0, stock:110}, load(K.cfg, {}));
 let vMode = false, vGoing = false, hvStatus = "", lastDone = null;
 function sectActive(){ return cfg.useSect && cfg.secteur && cfg.secteur.length > 0; }
-function inSect(a){ return a.free || !sectActive() || cfg.secteur.includes(a.rue); }
+// une maison hors secteur déjà notée (vente, refus…) reste affichée et comptée avec le secteur
+function inSect(a){ return a.free || !sectActive() || cfg.secteur.includes(a.rue) || !!visits[a.id]; }
 
 /* ---------- Toast & modale ---------- */
 let toastT;
@@ -1242,7 +1243,6 @@ $("#hvOk").onclick = () => {
   const a = addrs.find(x => x.id === selId); if(!a) return;
   stopListen();
   if(a.hidden){ a.hidden = false; save(K.addr, addrs); }
-  if(!inSect(a)){ cfg.secteur.push(a.rue); save(K.cfg, cfg); }
   if(hvStatus === "vendu"){ const m = hvAmt(); if(!(m > 0)){ toast("Indique le montant"); return; } setVendu(m); }
   else if(hvStatus === "offert") setVendu(0, "offert");
   else if(hvStatus) record(hvStatus, null, (hvStatus === "refus" ? "✖ Refus " : hvStatus === "vacant" ? "🏚 " : "🔁 ") + a.num + " " + a.rue + (hvStatus === "repasser" ? " à repasser" : hvStatus === "vacant" ? " : logement vacant" : ""));
