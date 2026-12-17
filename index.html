@@ -350,7 +350,7 @@ input,textarea,select{font:inherit;font-size:16px}
   <button class="mi" id="mOffline"><span>📶</span>Carte hors connexion (télécharger mon secteur)</button>
   <button class="mi" id="mReload"><span>🔄</span>Recharger les adresses de Pasly</button>
   <button class="mi" id="mImport"><span>📥</span>Importer un fichier d'adresses (CSV BAL)</button>
-  <button class="mi danger" id="mNew"><span>🗑</span>Nouvelle campagne (tout effacer)</button>
+  <button class="mi danger" id="mNew"><span>🆕</span>Nouvelle campagne (sauvegarde puis remise à zéro)</button>
   <p class="sub" style="margin-top:12px">Les données restent sur ce téléphone. Pense à faire une sauvegarde de temps en temps.</p>
 </div>
 
@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-17-souches";
+const APP_VERSION = "2026-12-17-nouvelle-campagne";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -1539,10 +1539,23 @@ $("#fRestore").onchange = async e => {
   }catch(err){ toast("Fichier de sauvegarde invalide"); }
 };
 $("#mNew").onclick = async () => {
-  const r = await modal({title:"Nouvelle campagne ?", text:"Toutes les ventes, refus et « à repasser » seront effacés. Les adresses sont conservées. Fais une sauvegarde avant si besoin.", ok:"Tout effacer", danger:true});
+  closeSheets();
+  const r = await modal({title:"🆕 Nouvelle campagne", text:"Les ventes, offerts, refus, « à repasser », ventes rapides et le comptage de caisse seront effacés. Les adresses, ton secteur, les maisons ajoutées et les montants rapides sont conservés. Une sauvegarde de la campagne actuelle est d'abord enregistrée.",
+    fields:[{k:"stock", ph:"Calendriers à vendre", mode:"numeric", value:String(cfg.stock || "")}], ok:"Sauvegarder puis effacer", danger:true});
   if(!r) return;
   autoSnap("Avant nouvelle campagne", true);
-  visits = {}; cfg.changes = 0; save(K.cfg, cfg); save(K.visits, visits); closeSheets(); drawAll(); updateStats(); toast("Nouvelle campagne prête");
+  const ok = await shareOrDownload("campagne-calendriers-" + stamp() + ".json", JSON.stringify({app:"calendriers-pasly", v:1, date:Date.now(), addrs, visits, cfg}), "application/json");
+  if(!ok){
+    const r2 = await modal({title:"Sauvegarde non faite", text:"Le fichier de la campagne n'a pas été enregistré. Effacer quand même ? (une copie reste dans Menu › Sauvegardes automatiques)", ok:"Effacer quand même", danger:true});
+    if(!r2) return;
+  }
+  visits = {};
+  addrs = addrs.filter(a => !a.free);                       // ventes rapides
+  delete cfg.lastCal; cfg.billet = {}; cfg.changes = 0;     // n° suivant, comptage de caisse
+  const n = parseInt(r.stock, 10); if(n > 0) cfg.stock = n;
+  cfg.campagne = Date.now(); prixOpen = null; lastDone = null; venteF = "tout";
+  save(K.cfg, cfg); save(K.visits, visits); save(K.addr, addrs);
+  drawAll(); updateStats(); updateStock(); toast("🆕 Nouvelle campagne prête" + (n > 0 ? " · " + n + " calendriers" : ""));
 };
 $("#mReload").onclick = async () => {
   const r = await modal({title:"Recharger les adresses ?", text:"Les adresses officielles seront re-téléchargées. Tes ventes, maisons ajoutées et adresses masquées sont conservées.", ok:"Recharger"});
