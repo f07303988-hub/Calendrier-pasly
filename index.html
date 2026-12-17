@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-17-total-masquees";
+const APP_VERSION = "2026-12-17-souches";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -923,6 +923,41 @@ function renderCaisseRes(){
   R.innerHTML = h;
   $("#cTot").textContent = eur(k.tot);
 }
+// calendriers regroupés par prix (comparaison avec les souches)
+function prixGroups(){
+  const g = {}; let approx = false;
+  addrs.forEach(a => {
+    const v = visits[a.id]; if(!v || (v.status !== "vendu" && v.status !== "offert")) return;
+    const n = +v.nb || 1;
+    let prix;
+    if(v.status === "offert") prix = Array(n).fill("off");
+    else if(v.det && v.det.length && v.det.every(d => d.p > 0)) prix = v.det.map(d => d.p);
+    else { const e = Math.round((+v.montant || 0) / n * 100) / 100; prix = Array(n).fill(e); if(n > 1) approx = true; }
+    prix.forEach(p => { const k = String(p); const x = g[k] = g[k] || {p, n:0, ids:[]}; x.n++; if(!x.ids.includes(a.id)) x.ids.push(a.id); });
+  });
+  const l = Object.values(g).sort((x, y) => x.p === "off" ? 1 : y.p === "off" ? -1 : y.p - x.p);
+  return {l, approx};
+}
+let prixOpen = null;
+function prixHtml(){
+  const {l, approx} = prixGroups();
+  if(!l.length) return '<div class="empty" style="padding:12px 0">Pas encore de vente</div>';
+  let tot = 0, nb = 0;
+  const rows = l.map(x => {
+    const sub = x.p === "off" ? 0 : x.p * x.n; tot += sub; nb += x.n;
+    const lab = x.p === "off" ? "🎁 Offerts" : eur(x.p);
+    let h = `<button class="item" data-px="${esc(String(x.p))}"><span class="t"><b>${lab} × ${x.n}</b></span><span class="r">${x.p === "off" ? "" : eur(sub)}</span></button>`;
+    if(prixOpen === String(x.p)) h += `<div style="padding-left:12px;border-left:3px solid var(--pri)">` + x.ids.map(id => { const a = addrs.find(y => y.id === id), v = visits[id]; return itemHtml(a, v.status === "offert" ? "Offert" : eur(v.montant), (v.nb > 1 ? v.nb + " cal. · " : "") + MODES[v.mode || "especes"] + (v.calNum ? " · n° " + v.calNum : "") + " · " + fmtDate(saleT(v))); }).join("") + `</div>`;
+    return h;
+  }).join("");
+  return rows + `<div class="item"><span class="t"><b>Total : ${nb} calendrier${nb>1?"s":""}</b></span><span class="r"><b>${eur(Math.round(tot*100)/100)}</b></span></div>`
+    + (approx ? '<p class="sub">Les ventes de plusieurs calendriers sans prix détaillé sont réparties à parts égales : vérifie-les si un prix ne colle pas.</p>' : "");
+}
+function bindPrix(){
+  const C = $("#cPrix"); if(!C) return;
+  C.querySelectorAll("[data-px]").forEach(b => b.onclick = () => { prixOpen = prixOpen === b.dataset.px ? null : b.dataset.px; C.innerHTML = prixHtml(); bindPrix(); });
+  C.querySelectorAll("[data-id]").forEach(b => b.onclick = () => goAddr(b.dataset.id));
+}
 function renderCaisse(B){
   const c = caisse(), b = cfg.billet || {};
   const line = (a, extra) => { const v = visits[a.id]; return itemHtml(a, eur(v.montant), fmtDate(saleT(v)) + (v.calNum ? " · n° cal. " + v.calNum : "") + (extra || "")); };
@@ -944,6 +979,9 @@ function renderCaisse(B){
     <div class="lbl">Chèques (${c.nChq})</div>
     ${c.cheques.length ? c.cheques.map(a => line(a)).join("") : `<div class="empty" style="padding:12px 0">Aucun chèque</div>`}
     ${c.autres.length ? `<div class="lbl">Autres paiements (${c.nCb})</div>` + c.autres.map(a => line(a)).join("") : ""}
+    <div class="lbl">Comparer avec mes souches</div>
+    <p class="sub" style="margin:0 0 6px">Nombre de calendriers par prix, comme sur les souches. Touche une ligne pour voir les ventes concernées.</p>
+    <div id="cPrix">${prixHtml()}</div>
     <p class="sub" style="margin-top:10px">La caisse compte toutes les ventes enregistrées sur ce téléphone, y compris hors secteur.</p>`;
   B.querySelectorAll("[data-b]").forEach(i => i.oninput = () => {
     cfg.billet = cfg.billet || {}; cfg.billet[i.dataset.b] = i.value.trim(); save(K.cfg, cfg);
@@ -951,6 +989,7 @@ function renderCaisse(B){
     renderCaisseRes();
   });
   $("#cClear").onclick = () => { cfg.billet = {}; save(K.cfg, cfg); renderCaisse(B); };
+  bindPrix();
   B.querySelectorAll("[data-id]").forEach(x => x.onclick = () => goAddr(x.dataset.id));
   renderCaisseRes();
 }
