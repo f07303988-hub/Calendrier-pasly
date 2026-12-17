@@ -397,7 +397,7 @@ input,textarea,select{font:inherit;font-size:16px}
 <script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
 <script>
 "use strict";
-const APP_VERSION = "2026-12-14-ameliorations";
+const APP_VERSION = "2026-12-17-total-masquees";
 const INSEE = "02593";
 const CENTER = [49.4035, 3.2965];
 const K = {addr:"calpasly_addr_v1", visits:"calpasly_visits_v1", cfg:"calpasly_cfg_v1", auto:"calpasly_auto_v1"};
@@ -496,8 +496,10 @@ map.on("zoomend", drawAll);
 function stats(){
   const s = {tous:0, todo:0, vendu:0, repasser:0, refus:0, vacant:0, offert:0, calOff:0, total:0, cal:0, modes:{especes:0, cheque:0, cb:0}};
   addrs.forEach(a => {
-    if(a.hidden || !inSect(a)) return;
-    if(!a.free) s.tous++;
+    // une maison masquée mais déjà vendue reste comptée (même total que la caisse)
+    const vv = visits[a.id], sold = vv && (vv.status === "vendu" || vv.status === "offert");
+    if((a.hidden && !sold) || !inSect(a)) return;
+    if(!a.free && !a.hidden) s.tous++;
     const v = visits[a.id], st = v ? v.status : "todo";
     s[st]++;
     if(st === "offert") s.calOff += +v.nb || 1;
